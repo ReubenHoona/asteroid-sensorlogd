@@ -596,8 +596,10 @@ bool HealthDb::addTrackPoints(qint64 id, const QVector<TrackPoint> &points)
 
 bool HealthDb::addLap(qint64 id, const LapRecord &lap)
 {
+    // interval: a saved workout's interval, from its start to where its goal was reached (the Exercise app's
+    // workout builder; stock keeps each segment's metrics beside the laps)
     static const QSet<QString> kinds = {QStringLiteral("split-km"), QStringLiteral("split-mile"),
-                                        QStringLiteral("manual")};
+                                        QStringLiteral("manual"), QStringLiteral("interval")};
     if (lap.n < 1 || lap.endMs < lap.startMs || !kinds.contains(lap.kind))
         return false;
     const qint64 before = seq();

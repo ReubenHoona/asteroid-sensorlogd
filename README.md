@@ -39,7 +39,7 @@ The records that are made once and may change later live in `health.db` (SQLite,
 | `meta` | `seq` (the change counter), `import.sleep`, `import.exercise`, `import.daily` (the one-time import, 1 when done) |
 | `workout` | `id`, `start_ms` (unique), `end_ms` (NULL while on), `active_s`, `type`, `distance_m`, `kcal`, `steps`, `avg_bpm`, `max_bpm`, `light_s`, `moderate_s`, `vigorous_s`, `peak_s`, `azm`, `elev_gain_m`, `source` (manual, auto), `gps`, `imported_from` (`exercise/<day>.log`), `seq`, `deleted` |
 | `workout_track` | `workout_id`, `t_ms`, `lat_e7`, `lon_e7`, `alt_dm`, `hacc_dm`, `speed_cms` (stays on the watch and the phone) |
-| `workout_lap` | `workout_id`, `n`, `start_ms`, `end_ms`, `distance_m`, `avg_bpm`, `kind` (split-km, split-mile, manual) |
+| `workout_lap` | `workout_id`, `n`, `start_ms`, `end_ms`, `distance_m`, `avg_bpm`, `kind` (split-km, split-mile, manual, interval: a saved workout's interval) |
 | `workout_pause` | `workout_id`, `start_ms`, `end_ms`, `auto` |
 | `workout_state` | `workout_id`, `saved_ms`, `state`: the snapshot of a workout that is on, the Exercise app's own text (for its recovery after a crash, a kill or a restart); gone at the workout's end; not a record (no `seq`, never synced) |
 | `sleep_session` | `id`, `wake_date` (the local morning, ISO), `start_ms`, `end_ms`, `main`, `asleep_min`, `awake_min`, `rem_min`, `light_min`, `deep_min`, `score`, `goal_min`, `avg_hr`, `spo2_*`, `temp_dev_c`, `resp_rate`, `hrv_rmssd`, `algo`, `imported_from`, `seq`, `deleted` |

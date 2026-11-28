@@ -40,7 +40,8 @@ namespace Health {
  *                 kcal, steps, avg_bpm, max_bpm, light_s, moderate_s, vigorous_s, peak_s, azm, elev_gain_m,
  *                 source (manual, auto), gps, imported_from (exercise/<day>.log of the old log), seq, deleted
  *   workout_track (workout_id, t_ms, lat_e7, lon_e7, alt_dm, hacc_dm, speed_cms)
- *   workout_lap   (workout_id, n, start_ms, end_ms, distance_m, avg_bpm, kind: split-km, split-mile, manual)
+ *   workout_lap   (workout_id, n, start_ms, end_ms, distance_m, avg_bpm, kind: split-km, split-mile, manual,
+ *                 interval (a saved workout's interval))
  *   workout_pause (workout_id, start_ms, end_ms, auto)
  *   workout_state (workout_id, saved_ms, state)  version 2: the snapshot of a workout that is on, as the Exercise
  *                 app saved it (its own text, for its recovery after a crash, a kill or a restart); gone at the

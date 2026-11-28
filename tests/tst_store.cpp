@@ -436,6 +436,14 @@ private slots:
         QVERIFY(db.addLap(id, lap));
         lap.kind = "lap";
         QVERIFY(!db.addLap(id, lap)); // not a kind
+        LapRecord interval; // a saved workout's interval (the Exercise app's workout builder)
+        interval.n = 2;
+        interval.startMs = ms(MON, 17);
+        interval.endMs = ms(MON, 17, 3);
+        interval.distanceM = 640;
+        interval.avgBpm = 142;
+        interval.kind = "interval";
+        QVERIFY(db.addLap(id, interval));
         WorkoutRecord s;
         s.activeS = 2400;
         s.distanceM = 6100.5;
@@ -460,8 +468,10 @@ private slots:
         QCOMPARE(w.kcal, 412.25);
         QCOMPARE(w.azm, 70);
         QCOMPARE(w.elevGainM, 12.5);
-        QCOMPARE(laps.size(), 1);
+        QCOMPARE(laps.size(), 2);
         QCOMPARE(laps[0].kind, QString("split-km"));
+        QCOMPARE(laps[1].kind, QString("interval"));
+        QCOMPARE(laps[1].endMs, ms(MON, 17, 3));
         QCOMPARE(pauses.size(), 2);
         QVERIFY(pauses[0].automatic);
         QCOMPARE(pauses[0].endMs, ms(MON, 17, 12));

@@ -105,7 +105,7 @@ public slots:
     qlonglong BeginWorkout(qlonglong startMs, const QString &type, const QString &source, bool gps);
     // GPS fixes, batched: six numbers a fix (ax): t_ms, lat_e7, lon_e7, alt_dm, hacc_dm, speed_cms
     bool AddTrackPoints(qlonglong id, const QList<qlonglong> &points);
-    // kind: "split-km", "split-mile", "manual"; n from 1
+    // kind: "split-km", "split-mile", "manual", "interval" (a saved workout's interval); n from 1
     bool AddLap(qlonglong id, int n, qlonglong startMs, qlonglong endMs, double distanceM, int avgBpm,
                 const QString &kind);
     bool SetPaused(qlonglong id, bool paused, qlonglong atMs, bool automatic);
