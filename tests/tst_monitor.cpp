@@ -201,10 +201,15 @@ private slots:
         QCOMPARE(j["threshold"].toInt(), 120);
         QCOMPARE((qint64)j["start"].toDouble(), ms(THU, 14, 0));
         QCOMPARE((qint64)j["end"].toDouble(), ms(THU, 14, 10));
+        // R8 E-20: kept for the phone, a line in the day file of the run's start
+        const QString line = QString::number(ms(THU, 14, 0) / 1000) + ":" + QString::number(ms(THU, 14, 10) / 1000)
+                + ":high:130:120";
+        QCOMPARE(testenv::dayLines("hralert", THU), QStringList{line});
         // looking again does not repeat it
         clock = ms(THU, 14, 20);
         m->evaluate();
         QCOMPARE(poster.posted.size(), 1);
+        QCOMPARE(testenv::dayLines("hralert", THU), QStringList{line});
     }
 
     void aLowHeartRateIsLowAndTheTimesFollowThe24HourSetting()
@@ -219,6 +224,10 @@ private slots:
         QCOMPARE(poster.posted[0].body, QString("36 bpm"));
         QCOMPARE(poster.posted[0].hints.value("x-asteroid-detail").toString(),
                  QString("Your heart rate fell below 50 bpm while you appeared to be inactive from 15:00 - 15:10."));
+        // R8 E-20: the low one kept too, with the default threshold in force
+        QCOMPARE(testenv::dayLines("hralert", THU),
+                 QStringList{QString::number(ms(THU, 15, 0) / 1000) + ":" + QString::number(ms(THU, 15, 10) / 1000)
+                             + ":low:36:50"});
     }
 
     void aNewAlertReplacesTheOneOnScreen()

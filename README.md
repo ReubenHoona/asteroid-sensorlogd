@@ -8,6 +8,8 @@ When sensorlogd receives the `displayOn` signal from MCE, it assumes this means 
 ## File format
 For each given sensor, sensorlogd will create log files named `[year]-[month]-[day].log`, eg. `2023-03-12.log`. Each day a new file will be created. This structure is intended to make it fast to retrieve data for a single day with minimal seeking.
 
+The Health monitor keeps its heart rate alerts the same way (eos R8 E-20, for the phone: asteroid-btsyncd's `hra`), a line per alert in the file of the day the run began, written when the alert is made: `hralert/[day].log`, `start:end:high|low:bpm:threshold` (seconds since the epoch; `bpm` the run's mean, `threshold` the one in force). The Relax app keeps `relax/[day].log` (`start:seconds:bpm at the start:bpm at the end`) and `mood/[day].log` (`time:mood`) here too.
+
 Every heart rate reading is also kept, with the time it was taken, in an SQLite database next to the sensor folders, `heartrate.db` (WAL mode, so other programs can read it while sensorlogd writes):
 
     CREATE TABLE heartrate (time INTEGER PRIMARY KEY, bpm INTEGER NOT NULL, accuracy INTEGER NOT NULL)

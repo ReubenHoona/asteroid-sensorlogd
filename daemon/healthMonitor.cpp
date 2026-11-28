@@ -320,8 +320,10 @@ void HealthMonitor::evaluate()
 
     // 1. heart rate alerts: the user's thresholds, else stock's defaults
     for (const HrAlert &alert : m_alerts.feed(m_series, t, m_config.hrAlerts.highBpm(), m_config.hrAlerts.highEnabled,
-                                              m_config.hrAlerts.lowBpm(), m_config.hrAlerts.lowEnabled))
+                                              m_config.hrAlerts.lowBpm(), m_config.hrAlerts.lowEnabled)) {
+        logAlert(alert);
         postAlert(alert);
+    }
 
     // 2. reminders to move
     for (const MoveEvent &event : m_move.evaluate(t, m_series, m_config.reminders, worn(t)))
@@ -457,6 +459,20 @@ void HealthMonitor::releaseCelebrations()
             continue;
         post(h.notification);
     }
+}
+
+// R8 E-20: an alert is kept for the phone (stock syncs its heart rate alert events, SyncRequest WEAR_HR_ALERT;
+// asteroid-btsyncd sends them as hra): a line in a day file of the logger's kind, by the run's start, written when
+// the alert is made (whether or not its notification shows), seconds since the epoch:
+//   hralert/<yyyy-MM-dd>.log   <start>:<end>:<high|low>:<bpm>:<threshold>
+void HealthMonitor::logAlert(const HrAlert &alert)
+{
+    const QString kind = alert.kind == HrAlert::High ? QStringLiteral("high") : QStringLiteral("low");
+    setupFilePath(QStringLiteral("hralert"));
+    fileAddRecord(QStringLiteral("hralert"),
+                  QString::number(alert.endMs / 1000) + ':' + kind + ':' + QString::number(alert.bpm) + ':'
+                      + QString::number(alert.threshold),
+                  QDateTime::fromMSecsSinceEpoch(alert.startMs));
 }
 
 // stock's texts: stock/STRINGS.tsv 0x7f14034c/d (titles), 0x7f1409a0 (N bpm), 0x7f1409a1 / 0x7f1409a3 (detail),

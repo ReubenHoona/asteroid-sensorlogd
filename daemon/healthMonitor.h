@@ -204,6 +204,8 @@ private:
     bool hrChecksWanted(qint64 nowMs) const;
     void rollDay(const QDate &today);
     void postAlert(const Health::HrAlert &alert);
+    // R8 E-20: the alert's line in hralert/<day>.log, for the phone
+    void logAlert(const Health::HrAlert &alert);
     void postMove(const Health::MoveEvent &event);
     void postExercise(const Health::ExerciseOffer &offer);
     void postGoal(const Health::MainGoal &goal, double value);
