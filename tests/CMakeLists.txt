@@ -94,8 +94,10 @@ endif()
 # tst_language the notifications' language (R6 K-05): the English without a catalogue, a language change from
 # localed, the nearest catalogue, and the daemon's own German and Russian catalogues (i18n/), made with Qt's lrelease
 # when Qt6LinguistTools is there (else those cases are skipped).
+# tst_stepdays the batched step counter's day files (R16 c-health): a batch over midnight, a late batch after the day
+# changed, a counter that starts again, restarts and new boots, and StepsDataLoader's live count of today after midnight.
 foreach(name common heartrate barometer dataloaders health monitor healthloaders store api activity workouthub offbody
-        sleep skintemp language)
+        sleep skintemp language stepdays)
     add_executable(tst_${name} tst_${name}.cpp testenv.h peek.h)
     target_link_libraries(tst_${name} PRIVATE sensorlogd-undertest)
     if(SENSORLOGD_JUNIT_DIR)
