@@ -91,7 +91,7 @@ int HealthMetricsLoader::sleepGoal()
     return profile().sleepGoalMin;
 }
 
-QVariantMap HealthMetricsLoader::mainGoal()
+QVariantList HealthMetricsLoader::goalValues()
 {
     if (m_goalKeys.isEmpty()) {
         for (const QString &key : mainGoalKeys()) {
@@ -106,8 +106,28 @@ QVariantMap HealthMetricsLoader::mainGoal()
     QVariantList values;
     for (MDConfItem *item : m_goalKeys)
         values << item->value();
-    const MainGoal goal = mainGoalFrom(values);
+    return values;
+}
+
+QVariantMap HealthMetricsLoader::mainGoal()
+{
+    const MainGoal goal = mainGoalFrom(goalValues());
     return QVariantMap{{"type", goal.metric()}, {"target", goal.target}};
+}
+
+// each type's goal as mainGoalFrom() takes it when that type is the main goal: the phone's value, or the default
+QVariantMap HealthMetricsLoader::goals()
+{
+    QVariantList values = goalValues();
+    QVariantMap out;
+    for (GoalType type : {GoalType::Steps, GoalType::Calories, GoalType::Distance, GoalType::Floors, GoalType::Azm}) {
+        MainGoal named;
+        named.type = type;
+        values[0] = named.metric();
+        const MainGoal goal = mainGoalFrom(values);
+        out.insert(goal.metric(), goal.target);
+    }
+    return out;
 }
 
 // A day's cardio load: today's from its minutes up to now, a day before it from its closed row in health.db (its

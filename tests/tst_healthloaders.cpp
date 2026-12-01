@@ -359,6 +359,42 @@ private slots:
         QCOMPARE(loader.mainGoal()["type"].toString(), QString("steps"));
     }
 
+    // R17 PH-W1: every metric's goal for the Today cards' arcs: the phone's values, the defaults where it set none
+    // (or 0); a change of one of them is told as for the main goal
+    void everyMetricsGoalIsReadWithTheDefaults()
+    {
+        HealthMetricsLoader loader;
+        QSignalSpy dataSpy(&loader, &HealthMetricsLoader::dataChanged);
+        QVariantMap g = loader.goals();
+        QCOMPARE(g.size(), 5);
+        QCOMPARE(g["steps"].toDouble(), 10000.0);
+        QCOMPARE(g["calories"].toDouble(), 2000.0);
+        QCOMPARE(g["distance"].toDouble(), 8047.0);
+        QCOMPARE(g["floors"].toDouble(), 10.0);
+        QCOMPARE(g["azm"].toDouble(), 22.0);
+        MGConfItem::setTestValue("/org/asteroidos/health/goals/floors", 14);
+        QCOMPARE(dataSpy.count(), 1);
+        MGConfItem::setTestValue("/org/asteroidos/health/goals/distance-m", 6500);
+        MGConfItem::setTestValue("/org/asteroidos/health/goals/calories", 0); // not set: the default
+        MGConfItem::setTestValue("/org/asteroidos/health/goals/azm", 30);
+        MGConfItem::setTestValue("/org/asteroidos/ux/steps-goal", 7500);
+        g = loader.goals();
+        QCOMPARE(g["floors"].toDouble(), 14.0);
+        QCOMPARE(g["distance"].toDouble(), 6500.0);
+        QCOMPARE(g["calories"].toDouble(), 2000.0);
+        QCOMPARE(g["azm"].toDouble(), 30.0);
+        QCOMPARE(g["steps"].toDouble(), 7500.0);
+        // the main goal's type does not change the others
+        MGConfItem::setTestValue("/org/asteroidos/health/goals/main", "azm");
+        QCOMPARE(loader.goals()["floors"].toDouble(), 14.0);
+        QCOMPARE(loader.mainGoal()["target"].toDouble(), 30.0);
+        for (const char *key : {"/org/asteroidos/health/goals/main", "/org/asteroidos/health/goals/floors",
+                                "/org/asteroidos/health/goals/distance-m", "/org/asteroidos/health/goals/calories",
+                                "/org/asteroidos/health/goals/azm", "/org/asteroidos/ux/steps-goal"})
+            MGConfItem::setTestValue(key, QVariant());
+        QCOMPARE(loader.goals()["floors"].toDouble(), 10.0);
+    }
+
     void readingsBelowTheAccuracyAreNotCounted()
     {
         profileMale175();

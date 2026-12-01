@@ -40,6 +40,9 @@
  *   skinTempWeek(date): the seven mornings up to it, the oldest first: { date, hasVariation, devC, loC, hiC, state }
  *   mainGoal():     the main goal (metrics/goals.h, R5 E-18): { type: steps, calories, distance, floors or azm;
  *                  target } (its keys watched: dataChanged; the steps goal's is LoggerSettings.stepGoalChanged)
+ *   goals():        every metric's daily goal (metrics/goals.h, R17 PH-W1: the Today cards' arcs): { steps, calories
+ *                  (kcal), distance (metres), floors, azm }, the phone's values, or defaultGoal() where it set none
+ *                  (the same keys and change signal as mainGoal())
  *   cardioLoad(date): the day's cardio load and its target (healthMetrics.h, R5 E-09): { load (today up to now),
  *                  hasTarget, low, high, daysLeft (days with a load still needed for a target), state: below, in,
  *                  above or "" (no target), week: the seven days up to it, the oldest first, [{ date, load }] (-1:
@@ -97,6 +100,8 @@ public:
 
     // the main goal: { type, target } (metrics/goals.h)
     Q_INVOKABLE QVariantMap mainGoal();
+    // every metric's daily goal: { steps, calories, distance, floors, azm } (metrics/goals.h)
+    Q_INVOKABLE QVariantMap goals();
     // the day's cardio load and its target (R5 E-09)
     Q_INVOKABLE QVariantMap cardioLoad(QDate date);
     // the day's row in health.db ({} if none)
@@ -133,10 +138,12 @@ private:
     // minuteKcal(), restingKcal(): the profile and the resting heart rate in force, taken again after a minute or
     // a write of the daemon (a workout asks every second, a batch of readings many times at once)
     void takeEnergyContext();
+    // the values of goals.h mainGoalKeys(), their items made (and watched) at the first call
+    QVariantList goalValues();
 
     QFileSystemWatcher *m_fileWatcher;
     QList<MDConfItem *> m_profileKeys; // HealthProfile::keys(), made at the first profile()
-    QList<MDConfItem *> m_goalKeys;    // goals.h mainGoalKeys(), made at the first mainGoal()
+    QList<MDConfItem *> m_goalKeys;    // goals.h mainGoalKeys(), made at the first mainGoal() or goals()
     Health::HealthProfile m_profile;
     QDate m_profileDay; // the day m_profile was read for; invalid: to be read
     Health::HealthProfile m_energyProfile;
