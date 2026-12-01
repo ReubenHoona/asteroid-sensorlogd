@@ -108,6 +108,16 @@ foreach(name common heartrate barometer dataloaders health monitor healthloaders
     set_tests_properties(${name} PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 120)
 endforeach()
 
+# R17: -DSENSORLOGD_OLD_TESTS=ON also builds tst_stepcounter and tst_logger (the pre-batch plugin tests above) as
+# programs with no ctest entry, to see how far they are from the batched plugins; off by default
+option(SENSORLOGD_OLD_TESTS "build tst_stepcounter and tst_logger (not run by ctest)" OFF)
+if(SENSORLOGD_OLD_TESTS)
+    foreach(name stepcounter logger)
+        add_executable(tst_${name} tst_${name}.cpp testenv.h peek.h)
+        target_link_libraries(tst_${name} PRIVATE sensorlogd-undertest)
+    endforeach()
+endif()
+
 find_package(Qt6 QUIET OPTIONAL_COMPONENTS LinguistTools)
 if(TARGET Qt6::lrelease)
     set(qmdir ${CMAKE_CURRENT_BINARY_DIR}/i18n)
