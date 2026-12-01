@@ -234,9 +234,8 @@ private slots:
     // the Health app's live count of today (StepsDataLoader::todayTotal: the counter's reading minus the stored
     // offset) after midnight, before the daemon has started the new day (it does so at the first reading taken
     // after midnight, or once the hub's batch is in after the display came on): today has no steps yet, so its
-    // count is 0, not yesterday's total. R16 c-health found this failing on image 89 (it returns yesterday's
-    // 2000): expected to fail until StepsDataLoader takes StepCounterPrivate/offsetDay into account
-    // (wearimpl/r16/c-health/NOTES.md).
+    // count is 0, not yesterday's total. R16 c-health found this failing on image 89 (it returned yesterday's
+    // 2000); R17 health: StepsDataLoader takes StepCounterPrivate/offsetDay into account.
     void theAppsTodayCountAfterMidnightIsNotYesterdays()
     {
         testenv::writeDay(prefix, yday, record(at(yday, 21, 0), 2000));
@@ -249,17 +248,34 @@ private slots:
         counter->pushSteps(3000); // no step since yesterday's last count
         const int none = loader.getTodayTotal();
         qInfo("todayTotal with no step since midnight: %d (expected 0)", none);
-        QEXPECT_FAIL("", "R16 c-health: todayTotal uses yesterday's offset until the daemon starts the day", Continue);
         QCOMPARE(none, 0);
         counter->pushSteps(3040); // 40 steps after midnight
         const int forty = loader.getTodayTotal();
         qInfo("todayTotal after 40 steps since midnight: %d (expected 40)", forty);
-        QEXPECT_FAIL("", "R16 c-health: todayTotal uses yesterday's offset until the daemon starts the day", Continue);
         QCOMPARE(forty, 40);
         // once the daemon has started the day (offset at yesterday's last counter value) it is right
         testenv::setSetting("StepCounterPrivate/stepsOffset", 3000);
         testenv::setSetting("StepCounterPrivate/offsetDay", today.toString(Qt::ISODate));
         QCOMPARE(loader.getTodayTotal(), 40);
+    }
+
+    // R17 health: no step at all yesterday (the counter is on-change: no reading, the daemon did not start that
+    // day), so the offset is from the day before: today's count starts at that day's last count too
+    void theAppsTodayCountAfterADayWithoutStepsIsToday()
+    {
+        const QDate before = yday.addDays(-1);
+        testenv::writeDay(prefix, before, record(at(before, 21, 0), 1500));
+        testenv::setSetting("StepCounterPrivate/stepsOffset", 500); // that day's count started at counter 500
+        testenv::setSetting("StepCounterPrivate/offsetDay", before.toString(Qt::ISODate));
+        StepsDataLoader loader;
+        FakeSensorBackend *counter = FakeSensorBackend::last(QStepCounterSensor::sensorType);
+        QVERIFY(counter && counter->running());
+        counter->pushSteps(2030); // 30 steps today
+        QCOMPARE(loader.getTodayTotal(), 30);
+        QCOMPARE(loader.getTotalForDate(yday), 0);
+        // a counter that started again since (below that day's end): what today's file has, here nothing
+        counter->pushSteps(12);
+        QCOMPARE(loader.getTodayTotal(), 0);
     }
 };
 

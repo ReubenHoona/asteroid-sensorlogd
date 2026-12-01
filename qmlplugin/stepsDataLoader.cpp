@@ -47,8 +47,16 @@ int StepsDataLoader::getTodayTotal() {
     if (steps < 1) {
         return getTotalForDate(QDate::currentDate());
     }
-    steps -= settings.value("StepCounterPrivate/stepsOffset", 0).toInt();
-    int logged = getTotalForDate(QDate::currentDate());
+    const QDate today = QDate::currentDate();
+    int offset = settings.value("StepCounterPrivate/stepsOffset", 0).toInt();
+    // The offset is where the count of offsetDay started on the counter. After midnight, until the daemon starts
+    // the new day (its first step reading of the day), it is still the earlier day's: today's count starts at that
+    // day's last count, as the daemon's settleOffset() takes it.
+    const QDate offsetDay = QDate::fromString(settings.value("StepCounterPrivate/offsetDay").toString(), Qt::ISODate);
+    if (offsetDay.isValid() && offsetDay < today)
+        offset += getTotalForDate(offsetDay);
+    steps -= offset;
+    int logged = getTotalForDate(today);
     return steps < logged ? logged : steps; // a stale offset (counter restarted) gives less than what was logged
 }
 
