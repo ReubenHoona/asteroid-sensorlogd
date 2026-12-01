@@ -23,6 +23,9 @@ pkg_check_modules(mlite6 REQUIRED mlite6)
 pkg_check_modules(sqlite3 REQUIRED sqlite3)
 # the Health monitor's own system wake (R5 E-04): libkeepalive's BackgroundActivity (dsme iphb, mce keepalive)
 pkg_check_modules(keepalive REQUIRED keepalive)
+# the times in the Health notifications as stock writes them in the watch's language (R14 N-10: ICU's best
+# "hm" / "Hm" pattern, daemon/healthLanguage.h)
+pkg_check_modules(icu REQUIRED icu-i18n icu-uc)
 
 # the Health metrics (distance, energy, floors, zones, alerts, reminders, sleep, auto exercise) and the health
 # database (store/: health.db, its one-time import), shared by the daemon and the QML plugin

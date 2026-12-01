@@ -44,8 +44,9 @@ target_link_libraries(
         ${mlite6_LIBRARIES}
         ${sqlite3_LIBRARIES}
         ${keepalive_LIBRARIES}
+        ${icu_LIBRARIES}
 )
-target_include_directories(sensorlogd PRIVATE ${mlite6_INCLUDE_DIRS} ${sqlite3_INCLUDE_DIRS})
+target_include_directories(sensorlogd PRIVATE ${mlite6_INCLUDE_DIRS} ${sqlite3_INCLUDE_DIRS} ${icu_INCLUDE_DIRS})
 install(TARGETS sensorlogd DESTINATION bin)
 install(
     FILES systemd/asteroid-sensorlogd.service

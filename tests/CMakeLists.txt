@@ -19,6 +19,8 @@ set(SENSORLOGD_JUNIT_DIR "" CACHE PATH "write each test program's results as JUn
 find_package(Qt6 REQUIRED COMPONENTS Core DBus Sensors Test)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(SQLITE3 REQUIRED IMPORTED_TARGET sqlite3)
+# the notifications' times in the watch's language (R14 N-10: daemon/healthLanguage.h)
+pkg_check_modules(ICU REQUIRED IMPORTED_TARGET icu-i18n icu-uc)
 enable_testing()
 
 set(top ${CMAKE_CURRENT_SOURCE_DIR}/..)
@@ -76,7 +78,7 @@ add_library(sensorlogd-undertest STATIC
     ${top}/store/healthDb.cpp ${top}/store/healthDb.h
     ${top}/store/healthImport.cpp ${top}/store/healthImport.h
 )
-target_link_libraries(sensorlogd-undertest PUBLIC sensorlogd-testsupport PkgConfig::SQLITE3)
+target_link_libraries(sensorlogd-undertest PUBLIC sensorlogd-testsupport PkgConfig::SQLITE3 PkgConfig::ICU)
 if(SENSORLOGD_COVERAGE)
     target_compile_options(sensorlogd-undertest PRIVATE -O0 -g --coverage)
     target_link_options(sensorlogd-undertest PUBLIC --coverage)
@@ -111,7 +113,8 @@ if(TARGET Qt6::lrelease)
     set(qms "")
     foreach(ts ${CMAKE_CURRENT_SOURCE_DIR}/i18n/tst-health.de_DE.ts ${CMAKE_CURRENT_SOURCE_DIR}/i18n/tst-health.fr.ts
             ${CMAKE_CURRENT_SOURCE_DIR}/i18n/tst-health.en_GB.ts ${CMAKE_CURRENT_SOURCE_DIR}/i18n/tst-health.en.ts
-            ${top}/i18n/sensorlogd.de_DE.ts ${top}/i18n/sensorlogd.ru.ts ${top}/i18n/sensorlogd.en_GB.ts)
+            ${top}/i18n/sensorlogd.de_DE.ts ${top}/i18n/sensorlogd.ru.ts ${top}/i18n/sensorlogd.en_GB.ts
+            ${top}/i18n/sensorlogd.ar.ts)
         get_filename_component(base ${ts} NAME_WE)
         get_filename_component(ext ${ts} EXT)
         string(REGEX REPLACE "\\.ts$" ".qm" qm "${base}${ext}")

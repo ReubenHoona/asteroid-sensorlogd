@@ -18,6 +18,7 @@
 #include <QStringList>
 #include <QVariantMap>
 
+class QTime;
 class QTranslator;
 
 /*
@@ -30,8 +31,23 @@ class QTranslator;
 namespace HealthText {
     // the text of id in the watch's language, else english
     QString text(const char *id, const char *english);
-    // a text with a count: the language's form for n (%n replaced), else englishOne (n == 1) or englishOther
+    // a text with a count: the language's form for n (%n replaced), else englishOne (n == 1) or englishOther;
+    // the count in the language's digits, as stock's %d
     QString textN(const char *id, int n, const char *englishOne, const char *englishOther);
+
+    // R14 N-10: the values in the texts as stock's Fitbit app writes them in the watch's language (the default
+    // locale, which HealthLanguage sets; the C locale writes as en_US, ICU's English). Qt's CLDR numbers are ICU's
+    // (checked for every language of the image); times come from ICU itself.
+    // a value: ICU's NumberFormatter with 0-2 fraction digits (uhz.a) of a whole number: "10,000", "10.000",
+    // "10 000", "1000" (Spanish groups from 10,000 on), "١٠٬٠٠٠"
+    QString number(qint64 n);
+    // a value with up to two fraction digits and none when whole (uhz.a(v, 0, 2)): "1.06", "1,5", "2"
+    QString decimal(double v);
+    // a Java %d: the language's digits, no grouping ("120", "١٢٠")
+    QString integer(qint64 n);
+    // a time of day (aibv.x()): the ICU best pattern of "hm" with 12 hours (libcore's short time when the user
+    // chose 12 hours), "Hm" with 24, in the language: "2:00 PM", "2:00 pm", "14.00", "午後2:00", "١٤:٠٠"
+    QString clock(const QTime &time, bool twelveHour);
 }
 
 /*

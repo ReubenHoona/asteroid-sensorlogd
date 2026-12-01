@@ -305,10 +305,10 @@ void HealthMonitor::rollDay(const QDate &today)
     loadProfile(true);
 }
 
+// R14 N-10: the time as stock's alert detail writes it in the watch's language (HealthText::clock)
 QString HealthMonitor::clockText(qint64 ms) const
 {
-    const bool twelve = m_twelveHourItem->value(true).toBool();
-    return QLocale::c().toString(QDateTime::fromMSecsSinceEpoch(ms).time(), twelve ? "h:mm AP" : "HH:mm");
+    return HealthText::clock(QDateTime::fromMSecsSinceEpoch(ms).time(), m_twelveHourItem->value(true).toBool());
 }
 
 void HealthMonitor::evaluate()
@@ -476,7 +476,9 @@ void HealthMonitor::logAlert(const HrAlert &alert)
 }
 
 // stock's texts: stock/STRINGS.tsv 0x7f14034c/d (titles), 0x7f1409a0 (N bpm), 0x7f1409a1 / 0x7f1409a3 (detail),
-// in the watch's language (R6 K-05: healthLanguage.h; the English here is what shows without a catalogue)
+// in the watch's language (R6 K-05: healthLanguage.h; the English here is what shows without a catalogue). R14
+// N-10: the values as stock writes them: the bpm String.valueOf (ASCII digits), the detail's threshold a %d (the
+// language's digits) and its times aibv.y() (HealthText::clock)
 void HealthMonitor::postAlert(const HrAlert &alert)
 {
     using HealthText::text;
@@ -495,8 +497,8 @@ void HealthMonitor::postAlert(const HrAlert &alert)
     //% "Your heart rate fell below %1 bpm while you appeared to be inactive from %2 - %3."
     const QString fell = text(QT_TRID_NOOP("id-health-hr-low-detail"),
                               "Your heart rate fell below %1 bpm while you appeared to be inactive from %2 - %3.");
-    const QString detail = (high ? rose : fell).arg(alert.threshold).arg(clockText(alert.startMs))
-            .arg(clockText(alert.endMs));
+    const QString detail = (high ? rose : fell).arg(HealthText::integer(alert.threshold), clockText(alert.startMs),
+                                                    clockText(alert.endMs));
     n.hints.insert("x-asteroid-category", QStringLiteral("health-alert"));
     n.hints.insert("x-asteroid-detail", detail);
     n.hints.insert("x-eos-app", QStringLiteral("asteroid-health")); // R6 B-17: Settings' per-app switch
@@ -513,7 +515,9 @@ void HealthMonitor::postAlert(const HrAlert &alert)
 // title and text are stock's notification of a celebration (trj.java:166-176: the label as the title if there is
 // one, else the title; the text the title, a new line and the value): HourlyReminderToMoveMessage "Reminder to move"
 // / "N steps left\nthis hour", HourlyReminderToMoveCelebration "Reminder to move" / "Goal complete!\n250/250"
-// (its b(): current/max), DailyReminderToMoveCelebration "Hourly Activity" / "Goal complete!\n9 hr"
+// (its b(): current/max), DailyReminderToMoveCelebration "Hourly Activity" / "Goal complete!\n9 hr". R14 N-10: the
+// values as stock writes them: the steps left a %d plural (the language's digits), current/max Java's string of
+// two ints (ASCII digits), the hours uhz.a (HealthText::number)
 void HealthMonitor::postMove(const MoveEvent &event)
 {
     using HealthText::text;
@@ -545,7 +549,7 @@ void HealthMonitor::postMove(const MoveEvent &event)
         //% "Hourly Activity"
         n.summary = text(QT_TRID_NOOP("id-health-hourly-activity"), "Hourly Activity");
         //% "%1 hr"
-        n.body = complete + QLatin1Char('\n') + text(QT_TRID_NOOP("id-health-hours"), "%1 hr").arg(event.hoursMet);
+        n.body = complete + QLatin1Char('\n') + text(QT_TRID_NOOP("id-health-hours"), "%1 hr").arg(HealthText::number(event.hoursMet));
         n.hints.insert("x-asteroid-health", json({{"type", "hourly-activity"}, {"hours", event.hoursMet}}));
         // a goal achieved: the launcher's screen vibrates (twice), the post does not
         n.hints.insert("x-nemo-feedback", QString());
@@ -558,7 +562,9 @@ void HealthMonitor::postMove(const MoveEvent &event)
 // 0x7f140188 Calories, 0x7f14018a Distance, 0x7f140191 Floors, 0x7f140186 Active Zone Min; the values "%1$s cal"
 // 0x7f140187, "%1$s floors" 0x7f140190, "%1$s Zone Mins" 0x7f140185, the distance in km (the launcher writes it in
 // the locale's unit). The title and text as stock's notification of it (trj.java:166-176): "Steps" /
-// "Goal complete!\n10,000". No vibration of the post's: the launcher's screen vibrates.
+// "Goal complete!\n10,000". No vibration of the post's: the launcher's screen vibrates. R14 N-10: the value as
+// GoalAchievedCelebration.b() writes it, uhz.a(value, 0, 2): ICU's NumberFormatter in the watch's language
+// (HealthText::number, the distance HealthText::decimal: "1.06 km", "1,5 km")
 void HealthMonitor::postGoal(const MainGoal &goal, double value)
 {
     using HealthText::text;
@@ -568,31 +574,31 @@ void HealthMonitor::postGoal(const MainGoal &goal, double value)
     case GoalType::Steps:
         //% "Steps"
         n.summary = text(QT_TRID_NOOP("id-health-steps"), "Steps");
-        valueText = QLocale::c().toString((int)std::lround(value));
+        valueText = HealthText::number(std::lround(value));
         break;
     case GoalType::Calories:
         //% "Calories"
         n.summary = text(QT_TRID_NOOP("id-health-calories"), "Calories");
         //% "%1 cal"
-        valueText = text(QT_TRID_NOOP("id-health-cal"), "%1 cal").arg(QLocale::c().toString((int)std::lround(value)));
+        valueText = text(QT_TRID_NOOP("id-health-cal"), "%1 cal").arg(HealthText::number(std::lround(value)));
         break;
     case GoalType::Distance:
         //% "Distance"
         n.summary = text(QT_TRID_NOOP("id-health-distance"), "Distance");
         //% "%1 km"
-        valueText = text(QT_TRID_NOOP("id-health-km"), "%1 km").arg(QLocale::c().toString(value / 1000.0, 'f', 2));
+        valueText = text(QT_TRID_NOOP("id-health-km"), "%1 km").arg(HealthText::decimal(value / 1000.0));
         break;
     case GoalType::Floors:
         //% "Floors"
         n.summary = text(QT_TRID_NOOP("id-health-floors-title"), "Floors");
         //% "%1 floors"
-        valueText = text(QT_TRID_NOOP("id-health-floors"), "%1 floors").arg((int)std::lround(value));
+        valueText = text(QT_TRID_NOOP("id-health-floors"), "%1 floors").arg(HealthText::number(std::lround(value)));
         break;
     case GoalType::Azm:
         //% "Active Zone Min"
         n.summary = text(QT_TRID_NOOP("id-health-azm"), "Active Zone Min");
         //% "%1 Zone Mins"
-        valueText = text(QT_TRID_NOOP("id-health-zone-mins"), "%1 Zone Mins").arg((int)std::lround(value));
+        valueText = text(QT_TRID_NOOP("id-health-zone-mins"), "%1 Zone Mins").arg(HealthText::number(std::lround(value)));
         break;
     }
     //% "Goal complete!"

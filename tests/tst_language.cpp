@@ -14,11 +14,13 @@
  * one before, a region without a catalogue reads its language's (de_AT: de_DE); the daemon's German and Russian
  * catalogues (i18n/) give stock's texts and Russian's three plural forms. The catalogue cases need TST_I18N_DIR
  * (made with lrelease: tests/CMakeLists.txt). No bus needed: localed's signal is handed to the slot.
+ * R14 N-10: the values in the texts (numbers, times, a plural's count) as stock writes them in the language.
  */
 
 #include <QtTest>
 #include <QCoreApplication>
 #include <QLocale>
+#include <QTime>
 
 #include "../daemon/healthLanguage.h"
 
@@ -178,6 +180,108 @@ private slots:
         say(language, "en_GB.utf8");
         QCOMPARE(text("id-health-hr-high", "High heart rate"), QStringLiteral("High heart rate"));
 #endif
+    }
+
+    // R14 N-10: the values in the texts as stock writes them in the language (ICU's data): number() and decimal()
+    // ICU's NumberFormatter with 0-2 fraction digits (the Fitbit app's uhz.a), integer() a Java %d, clock() the best
+    // "hm" / "Hm" pattern (aibv.x()); the expected texts are ICU 77's (the image's)
+    void numbersInTheLanguage_data()
+    {
+        QTest::addColumn<QString>("locale");
+        QTest::addColumn<QStringList>("expected"); // number(10000), number(1000), integer(1200), decimal(1.5), decimal(1.058), decimal(1234.5), decimal(2)
+        QTest::newRow("en_GB") << "en_GB" << QStringList{"10,000", "1,000", "1200", "1.5", "1.06", "1,234.5", "2"};
+        QTest::newRow("de_DE") << "de_DE" << QStringList{"10.000", "1.000", "1200", "1,5", "1,06", "1.234,5", "2"};
+        QTest::newRow("fr_FR") << "fr_FR"
+                               << QStringList{QStringLiteral("10 000"), QStringLiteral("1 000"), "1200", "1,5",
+                                              "1,06", QStringLiteral("1 234,5"), "2"};
+        QTest::newRow("es_ES") << "es_ES" << QStringList{"10.000", "1000", "1200", "1,5", "1,06", "1234,5", "2"};
+        QTest::newRow("ar_EG") << "ar_EG"
+                               << QStringList{QStringLiteral("١٠٬٠٠٠"),
+                                              QStringLiteral("١٬٠٠٠"),
+                                              QStringLiteral("١٢٠٠"),
+                                              QStringLiteral("١٫٥"), QStringLiteral("١٫٠٦"),
+                                              QStringLiteral("١٬٢٣٤٫٥"),
+                                              QStringLiteral("٢")};
+        QTest::newRow("mr_IN") << "mr_IN"
+                               << QStringList{QStringLiteral("१०,०००"),
+                                              QStringLiteral("१,०००"),
+                                              QStringLiteral("१२००"),
+                                              QStringLiteral("१.५"), QStringLiteral("१.०६"),
+                                              QStringLiteral("१,२३४.५"), QStringLiteral("२")};
+        // the C locale (no LANG): en_US's
+        QTest::newRow("C") << "C" << QStringList{"10,000", "1,000", "1200", "1.5", "1.06", "1,234.5", "2"};
+    }
+
+    void numbersInTheLanguage()
+    {
+        QFETCH(QString, locale);
+        QFETCH(QStringList, expected);
+        const QLocale before;
+        QLocale::setDefault(QLocale(locale));
+        const QStringList got{HealthText::number(10000), HealthText::number(1000), HealthText::integer(1200),
+                              HealthText::decimal(1.5), HealthText::decimal(1.058), HealthText::decimal(1234.5),
+                              HealthText::decimal(2.0)};
+        QLocale::setDefault(before);
+        QCOMPARE(got, expected);
+    }
+
+    void timesInTheLanguage_data()
+    {
+        QTest::addColumn<QString>("locale");
+        QTest::addColumn<bool>("twelve");
+        QTest::addColumn<QString>("afternoon"); // 14:05
+        QTest::addColumn<QString>("morning");   // 09:05
+        QTest::newRow("en_US 12") << "en_US" << true << QStringLiteral("2:05 PM") << QStringLiteral("9:05 AM");
+        QTest::newRow("en_GB 12") << "en_GB" << true << QStringLiteral("2:05 pm") << QStringLiteral("9:05 am");
+        QTest::newRow("en_GB 24") << "en_GB" << false << "14:05" << "09:05";
+        QTest::newRow("en_CA 12") << "en_CA" << true << QStringLiteral("2:05 p.m.") << QStringLiteral("9:05 a.m.");
+        QTest::newRow("de_DE 24") << "de_DE" << false << "14:05" << "09:05";
+        QTest::newRow("de_DE 12") << "de_DE" << true << QStringLiteral("2:05 PM") << QStringLiteral("9:05 AM");
+        QTest::newRow("es_ES 24") << "es_ES" << false << "14:05" << "9:05";
+        QTest::newRow("fi_FI 24") << "fi_FI" << false << "14.05" << "9.05";
+        QTest::newRow("hu_HU 12") << "hu_HU" << true << QStringLiteral("du. 2:05") << QStringLiteral("de. 9:05");
+        QTest::newRow("ja_JP 12") << "ja_JP" << true << QStringLiteral("午後2:05") << QStringLiteral("午前9:05");
+        QTest::newRow("ko_KR 12") << "ko_KR" << true << QStringLiteral("오후 2:05") << QStringLiteral("오전 9:05");
+        QTest::newRow("zh_TW 12") << "zh_TW" << true << QStringLiteral("下午2:05") << QStringLiteral("上午9:05");
+        QTest::newRow("ar_EG 24") << "ar_EG" << false << QStringLiteral("١٤:٠٥")
+                                  << QStringLiteral("٠٩:٠٥");
+        QTest::newRow("C 12") << "C" << true << QStringLiteral("2:05 PM") << QStringLiteral("9:05 AM");
+    }
+
+    void timesInTheLanguage()
+    {
+        QFETCH(QString, locale);
+        QFETCH(bool, twelve);
+        QFETCH(QString, afternoon);
+        QFETCH(QString, morning);
+        const QLocale before;
+        QLocale::setDefault(QLocale(locale));
+        const QString a = HealthText::clock(QTime(14, 5), twelve);
+        const QString m = HealthText::clock(QTime(9, 5), twelve);
+        QLocale::setDefault(before);
+        QCOMPARE(a, afternoon);
+        QCOMPARE(m, morning);
+    }
+
+    // the count of a plural text in the language's digits (stock's %d), the translated text and the English
+    void countsInTheLanguage()
+    {
+        const QLocale before;
+        QLocale::setDefault(QLocale(QStringLiteral("ar_EG")));
+        QCOMPARE(textN("id-tst-none-n", 150, "%n step left", "%n steps left"),
+                 QStringLiteral("١٥٠ steps left"));
+#ifdef TST_I18N_DIR
+        HealthLanguage language(QStringLiteral("sensorlogd"), QStringLiteral(TST_I18N_DIR));
+        say(language, "ar_EG.utf8");
+        const QString t = textN("id-health-steps-left", 150, "%n step left\nthis hour", "%n steps left\nthis hour");
+        QVERIFY2(t.contains(QStringLiteral("١٥٠")) && !t.contains(QLatin1String("150")), qPrintable(t));
+        QVERIFY(t.contains(QString::fromUtf8("الساعة"))); // stock's Arabic text
+        say(language, "de_DE.utf8");
+        QCOMPARE(textN("id-health-steps-left", 150, "%n step left\nthis hour", "%n steps left\nthis hour"),
+                 QStringLiteral("Noch 150 Schritte\nin dieser Stunde"));
+        say(language, "en_GB.utf8");
+#endif
+        QLocale::setDefault(before);
     }
 };
 

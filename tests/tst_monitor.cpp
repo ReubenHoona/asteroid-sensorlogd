@@ -11,6 +11,7 @@
 
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QLocale>
 #include <QSignalSpy>
 #include <QTest>
 
@@ -72,6 +73,14 @@ QJsonObject healthJson(const HealthNotification &n)
 
 const char *const TWELVE = "/org/asteroidos/settings/use-12h-format";
 const char *const GOAL = "/org/asteroidos/ux/steps-goal";
+
+// the default locale for one test, the one before it restored after it (R14 N-10)
+struct LocaleGuard
+{
+    QLocale before;
+    explicit LocaleGuard(const QString &name) { QLocale::setDefault(QLocale(name)); }
+    ~LocaleGuard() { QLocale::setDefault(before); }
+};
 
 }
 
@@ -187,7 +196,9 @@ private slots:
         QCOMPARE(n.summary, QString("High heart rate"));
         QCOMPARE(n.body, QString("130 bpm"));
         QCOMPARE(n.hints.value("x-asteroid-detail").toString(),
-                 QString("Your heart rate rose above 120 bpm while you appeared to be inactive from 2:00 PM - 2:10 PM."));
+                 // R14 N-10: the C locale's times are en_US's, as ICU writes them (a narrow no-break space before PM)
+                 QStringLiteral("Your heart rate rose above 120 bpm while you appeared to be inactive from "
+                                "2:00\u202FPM - 2:10\u202FPM."));
         QCOMPARE(n.hints.value("x-asteroid-category").toString(), QString("health-alert"));
         QCOMPARE(n.hints.value("x-eos-app").toString(), QString("asteroid-health")); // R6 B-17: Settings' Health switch
         QCOMPARE(n.hints.value("x-nemo-preview-summary").toString(), n.summary);
@@ -1326,6 +1337,133 @@ private slots:
         m->m_sleepAttemptMs = 0;
         m->evaluate(); // late evening: not looked at (to 22:00 for the evening's naps, R5 E-30)
         QVERIFY(m->m_sleepAttemptMs == 0);
+    }
+
+    // ---- R14 N-10: the texts' numbers and times in the user's language, as stock formats them ----
+    // stock (the Fitbit app): the detail's threshold is a Java %d (the locale's digits) and its two times aibv.x():
+    // the ICU best pattern of "Hm" with the 24-hour setting, else the locale's short time, which libcore's
+    // LocaleData makes the best "hm" pattern when the user chose 12 hours; "N bpm" is String.valueOf (ASCII digits).
+    // The texts here are the code's English (no catalogue): only the values change with the locale.
+    void theAlertsNumbersAndTimesAreTheLanguages_data()
+    {
+        QTest::addColumn<QString>("locale");
+        QTest::addColumn<bool>("twelve");
+        QTest::addColumn<QString>("detail");
+        const QString en = QStringLiteral("Your heart rate rose above %1 bpm while you appeared to be inactive from %2 - %3.");
+        QTest::newRow("en_GB 12 hours") << "en_GB" << true
+                                        << en.arg("120", QStringLiteral("2:00 pm"), QStringLiteral("2:10 pm"));
+        QTest::newRow("en_US 12 hours") << "en_US" << true
+                                        << en.arg("120", QStringLiteral("2:00 PM"), QStringLiteral("2:10 PM"));
+        QTest::newRow("en_GB 24 hours") << "en_GB" << false << en.arg("120", "14:00", "14:10");
+        QTest::newRow("de_DE 12 hours") << "de_DE" << true
+                                        << en.arg("120", QStringLiteral("2:00 PM"), QStringLiteral("2:10 PM"));
+        QTest::newRow("de_DE 24 hours") << "de_DE" << false << en.arg("120", "14:00", "14:10");
+        QTest::newRow("fi_FI 24 hours") << "fi_FI" << false << en.arg("120", "14.00", "14.10");
+        QTest::newRow("ja_JP 12 hours") << "ja_JP" << true
+                                        << en.arg("120", QStringLiteral("午後2:00"), QStringLiteral("午後2:10"));
+        QTest::newRow("ar_EG 24 hours") << "ar_EG" << false
+                                        << en.arg(QStringLiteral("١٢٠"),
+                                                  QStringLiteral("١٤:٠٠"),
+                                                  QStringLiteral("١٤:١٠"));
+    }
+
+    void theAlertsNumbersAndTimesAreTheLanguages()
+    {
+        QFETCH(QString, locale);
+        QFETCH(bool, twelve);
+        QFETCH(QString, detail);
+        LocaleGuard guard(locale);
+        MGConfItem::setTestValue(TWELVE, twelve);
+        HealthMonitor *m = make(ms(THU, 13, 59));
+        heart(THU, 14, 0, 12, 130);
+        clock = ms(THU, 14, 12, 10);
+        m->evaluate();
+        QCOMPARE(poster.posted.size(), 1);
+        QCOMPARE(poster.posted[0].body, QString("130 bpm"));
+        QCOMPARE(poster.posted[0].hints.value("x-asteroid-detail").toString(), detail);
+    }
+
+    // the goal's value: ICU's NumberFormatter in the locale with 0-2 fraction digits (uhz.a): the locale's
+    // grouping (Spanish groups from 10,000 on), separators and digits
+    void theGoalsValueIsTheLanguagesNumber_data()
+    {
+        QTest::addColumn<QString>("locale");
+        QTest::addColumn<QString>("body");
+        QTest::newRow("en_GB") << "en_GB" << QStringLiteral("Goal complete!\n1,200");
+        QTest::newRow("de_DE") << "de_DE" << QStringLiteral("Goal complete!\n1.200");
+        QTest::newRow("fr_FR") << "fr_FR" << QStringLiteral("Goal complete!\n1 200");
+        QTest::newRow("es_ES") << "es_ES" << QStringLiteral("Goal complete!\n1200");
+        QTest::newRow("ar_EG") << "ar_EG" << QStringLiteral("Goal complete!\n١٬٢٠٠");
+    }
+
+    void theGoalsValueIsTheLanguagesNumber()
+    {
+        QFETCH(QString, locale);
+        QFETCH(QString, body);
+        LocaleGuard guard(locale);
+        MGConfItem::setTestValue(GOAL, 1000);
+        HealthMonitor *m = make(ms(THU, 8, 0));
+        steps(THU, 8, 0, 6, 200);
+        clock = ms(THU, 8, 7);
+        m->evaluate();
+        QList<HealthNotification> goals;
+        for (const HealthNotification &n : poster.posted) {
+            if (n.summary == QLatin1String("Steps"))
+                goals << n;
+        }
+        QCOMPARE(goals.size(), 1);
+        QCOMPARE(goals[0].body, body);
+    }
+
+    // the distance: the same formatter, so no trailing zero ("1.5 km", not "1.50"), in the locale's decimal sign
+    void theDistanceIsTheLanguagesDecimal()
+    {
+        LocaleGuard guard(QStringLiteral("de_DE"));
+        MGConfItem::setTestValue("/org/asteroidos/health/profile/height-cm", 170);
+        MGConfItem::setTestValue("/org/asteroidos/health/goals/main", "distance");
+        MGConfItem::setTestValue("/org/asteroidos/health/goals/distance-m", 1000);
+        // 1500 steps at 0.70555 m (0.415 x 170 cm): 1058 m
+        testenv::writeDay("stepCounter", THU, QByteArray::number(ms(THU, 8, 25) / 1000) + ":1500\n");
+        HealthMonitor *m = make(ms(THU, 8, 30));
+        clock = ms(THU, 8, 31);
+        m->evaluate();
+        QCOMPARE(poster.posted.size(), 1);
+        QCOMPARE(poster.posted[0].body, QString("Goal complete!\n1,06 km"));
+        MGConfItem::setTestValue("/org/asteroidos/health/goals/main", QVariant());
+        MGConfItem::setTestValue("/org/asteroidos/health/goals/distance-m", QVariant());
+    }
+
+    // the reminder's count is a %d plural (the locale's digits); the hour's "250/250" Java's string of two ints
+    // (ASCII digits, HourlyReminderToMoveCelebration.b())
+    void theRemindersCountIsTheLanguagesNumber()
+    {
+        LocaleGuard guard(QStringLiteral("ar_EG"));
+        settings->setValue("reminders/enabled", true);
+        HealthMonitor *m = make(ms(THU, 10, 0));
+        steps(THU, 10, 0, 10, 10);
+        clock = ms(THU, 10, 50);
+        m->evaluate();
+        steps(THU, 10, 50, 5, 30);
+        clock = ms(THU, 10, 56);
+        m->evaluate();
+        QCOMPARE(poster.posted.size(), 2);
+        QCOMPARE(poster.posted[0].body, QStringLiteral("١٥٠ steps left\nthis hour"));
+        QCOMPARE(poster.posted[1].body, QString("Goal complete!\n250/250"));
+    }
+
+    // the day's hours: uhz.a (the locale's digits)
+    void theHoursMetAreTheLanguagesNumber()
+    {
+        LocaleGuard guard(QStringLiteral("ar_EG"));
+        settings->setValue("reminders/enabled", true);
+        HealthMonitor *m = make(ms(THU, 9, 0));
+        for (int h = 9; h < 18; h++) {
+            steps(THU, h, 0, 25, 10);
+            clock = ms(THU, h, 30);
+            m->evaluate();
+        }
+        QCOMPARE(poster.posted.size(), 1);
+        QCOMPARE(poster.posted[0].body, QStringLiteral("Goal complete!\n٩ hr"));
     }
 };
 

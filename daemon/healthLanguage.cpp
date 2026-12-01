@@ -19,7 +19,13 @@
 #include <QDBusPendingReply>
 #include <QDBusVariant>
 #include <QFileInfo>
+#include <QTime>
 #include <QTranslator>
+
+#include <cmath>
+
+#include <unicode/udat.h>
+#include <unicode/udatpg.h>
 
 static const char LOCALE1_PATH[] = "/org/freedesktop/locale1";
 static const char LOCALE1_SERVICE[] = "org.freedesktop.locale1";
@@ -32,12 +38,90 @@ QString HealthText::text(const char *id, const char *english)
     return t == QLatin1String(id) ? QString::fromUtf8(english) : t;
 }
 
+// the count Qt wrote for %n (ASCII digits) in the language's digits; a number of other digits stays
+static QString countInLanguage(const QString &text, int n)
+{
+    const QString ascii = QString::number(n);
+    const QString local = HealthText::integer(n);
+    if (local == ascii)
+        return text;
+    auto digit = [&text](qsizetype i) {
+        return i >= 0 && i < text.size() && text.at(i) >= QLatin1Char('0') && text.at(i) <= QLatin1Char('9');
+    };
+    QString out;
+    qsizetype from = 0;
+    for (qsizetype at = text.indexOf(ascii); at >= 0; at = text.indexOf(ascii, at + ascii.size())) {
+        if (digit(at - 1) || digit(at + ascii.size()))
+            continue;
+        out += QStringView(text).mid(from, at - from);
+        out += local;
+        from = at + ascii.size();
+    }
+    out += QStringView(text).mid(from);
+    return out;
+}
+
 QString HealthText::textN(const char *id, int n, const char *englishOne, const char *englishOther)
 {
     const QString t = qtTrId(id, n);
     if (t != QLatin1String(id))
-        return t;
-    return QString::fromUtf8(n == 1 ? englishOne : englishOther).replace(QLatin1String("%n"), QString::number(n));
+        return countInLanguage(t, n);
+    return QString::fromUtf8(n == 1 ? englishOne : englishOther).replace(QLatin1String("%n"), integer(n));
+}
+
+// the locale the values are written in: the default one (the daemon's language); C as en_US
+static QLocale valueLocale()
+{
+    const QLocale locale;
+    return locale.language() == QLocale::C ? QLocale(QLocale::English, QLocale::UnitedStates) : locale;
+}
+
+QString HealthText::number(qint64 n)
+{
+    return valueLocale().toString(n);
+}
+
+QString HealthText::decimal(double v)
+{
+    // rounded to two places, its shortest form has at most two
+    return valueLocale().toString(std::round(v * 100.0) / 100.0, 'f', QLocale::FloatingPointShortest);
+}
+
+QString HealthText::integer(qint64 n)
+{
+    QLocale locale = valueLocale();
+    locale.setNumberOptions(locale.numberOptions() | QLocale::OmitGroupSeparator);
+    return locale.toString(n);
+}
+
+QString HealthText::clock(const QTime &time, bool twelveHour)
+{
+    const QByteArray locale = valueLocale().name().toLatin1();
+    const char16_t skeleton[] = { twelveHour ? u'h' : u'H', u'm', 0 };
+    UErrorCode status = U_ZERO_ERROR;
+    QString text;
+    UChar pattern[64];
+    int32_t length = 0;
+    if (UDateTimePatternGenerator *generator = udatpg_open(locale.constData(), &status)) {
+        length = udatpg_getBestPattern(generator, skeleton, 2, pattern, 64, &status);
+        udatpg_close(generator);
+    }
+    // the wall time as the daemon has it (Qt's local time), on a UTC calendar: ICU's own zone would need the TZ
+    // name ICU knows, and the hours are all that is written
+    UDateFormat *format = nullptr;
+    if (U_SUCCESS(status) && length > 0)
+        format = udat_open(UDAT_PATTERN, UDAT_PATTERN, locale.constData(), u"UTC", -1, pattern, length, &status);
+    if (format) {
+        UChar out[64];
+        const int32_t n = udat_format(format, time.msecsSinceStartOfDay(), out, 64, nullptr, &status);
+        if (U_SUCCESS(status))
+            text = QString(reinterpret_cast<const QChar *>(out), n);
+        udat_close(format);
+    }
+    // no ICU data: the English of before
+    if (text.isEmpty())
+        text = QLocale::c().toString(time, twelveHour ? QStringLiteral("h:mm AP") : QStringLiteral("HH:mm"));
+    return text;
 }
 
 HealthLanguage::HealthLanguage(const QString &name, const QString &directory, QObject *parent)
