@@ -640,6 +640,44 @@ private slots:
         QVERIFY(qAbs(loader.restingKcal(60000) - 1.065625) < 1e-6);  // 1534.5 kcal a day
     }
 
+    // R23-B (p-exercise WO-8): the Exercise summary's Cardio load card (stock's CL section, D/tqb.java, D/ymq.java
+    // case 1: the workout's own load, WHS's oem.workout.cardio_load) adds up the load of each minute of the workout
+    // with the formula of the day's cardio load: the same profile and resting rate as minuteKcal()
+    void theCardioLoadFormulaIsTheOneOfTheHealthNumbers()
+    {
+        profileMale175();
+        HealthMetricsLoader loader;
+        const HealthProfile p = HealthProfile::load();
+        QCOMPARE(loader.minuteCardioLoad(150), trimpForMinute(150, p.maxHr(), 60, p.sex));
+        QCOMPARE(loader.minuteCardioLoad(185), trimpForMinute(185, p.maxHr(), 60, p.sex));
+        QVERIFY(loader.minuteCardioLoad(150) > 0);
+        QCOMPARE(loader.minuteCardioLoad(0), 0.0);
+        QCOMPARE(loader.minuteCardioLoad(-3), 0.0);
+        // a workout's load, minute by minute, is cardioLoad() of the same minutes (the day's own number)
+        MinuteSeries series;
+        const qint64 t0 = ms(day(), 10, 0);
+        for (int i = 0; i < 30; i++)
+            series.addHr(t0 + i * 60000LL + 2000, i < 10 ? 120 : 150);
+        double sum = 0;
+        for (int i = 0; i < 30; i++)
+            sum += loader.minuteCardioLoad(i < 10 ? 120 : 150);
+        const qint64 m0 = MinuteSeries::minuteOf(t0);
+        QVERIFY(qAbs(sum - cardioLoad(series, m0, m0 + 30, p, 60)) < 1e-9);
+    }
+
+    // The cardio load numbers of the neutral profile (max 190, resting 60, no gender: the mean of the two curves),
+    // as theEnergyNumbersOfTheNeutralProfile: the same literals are in the Exercise app's tests/tst_r23b_summary.qml,
+    // so its test double of the formula is this one
+    void theCardioLoadNumbersOfTheNeutralProfile()
+    {
+        HealthMetricsLoader loader;
+        QCOMPARE(loader.minuteCardioLoad(98), 0.0);                    // under 30 % of the reserve: daily living
+        QVERIFY(qAbs(loader.minuteCardioLoad(100) - 0.398940) < 1e-6);
+        QVERIFY(qAbs(loader.minuteCardioLoad(120) - 0.787230) < 1e-6);
+        QVERIFY(qAbs(loader.minuteCardioLoad(150) - 1.782976) < 1e-6);
+        QVERIFY(qAbs(loader.minuteCardioLoad(250) - 7.673472) < 1e-6); // the reserve counts up to 120 %
+    }
+
     // the formula's profile and resting rate are taken once a minute, and again when the daemon wrote
     void theEnergyContextIsTakenAgainAfterADaemonWrite()
     {

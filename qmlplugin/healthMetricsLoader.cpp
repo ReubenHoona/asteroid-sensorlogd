@@ -363,3 +363,11 @@ double HealthMetricsLoader::restingKcal(double durationMs)
     takeEnergyContext();
     return bmrKcalPerDay(m_energyProfile) * durationMs / 86400000.0;
 }
+
+double HealthMetricsLoader::minuteCardioLoad(double bpm)
+{
+    if (!(bpm > 0))
+        return 0;
+    takeEnergyContext();
+    return trimpForMinute(bpm, m_energyProfile.maxHr(), m_energyResting, m_energyProfile.sex);
+}

@@ -116,6 +116,10 @@ public:
     Q_INVOKABLE double minuteKcal(int steps, double bpm);
     // the resting energy of a time of this length
     Q_INVOKABLE double restingKcal(double durationMs);
+    // R23-B (p-exercise WO-8): the cardio load of one minute with this mean heart rate (0: none), for the profile:
+    // a day's cardio load is this of each of its minutes (cardioLoad()); the Exercise app adds it up over a workout's
+    // minutes for its summary's Cardio load card
+    Q_INVOKABLE double minuteCardioLoad(double bpm);
 
 signals:
     void dataChanged();
