@@ -24,7 +24,10 @@
  *     naps: [ same ], napMin, score, scoreLabel, goalMin, goalMet }
  *
  * stages: the timeline of the session (M4 WO-06), stage 0 Awake, 1 Light, 2 Deep, 3 REM (name: stock's word);
- * empty for a night stored by an older sensorlogd.
+ * empty for a night stored by an older sensorlogd. R19 PH-W6: levels "stages", or "classic" for a session without
+ * stages (under 3 hours asleep, or few heart rate readings): its timeline 0 Awake, 4 Restless, 5 Asleep, remMin,
+ * lightMin and deepMin 0, and restlessMin, restlessCount, awakeCount, levelAsleepMin (the Asleep minutes; asleepMin
+ * is Restless + Asleep) for stock's rows ("Awake: 2 times for 12 min", "Restless", "Asleep").
  *
  * valid false: "No recent data. Wear your watch to sleep."
  * dataChanged: the daemon wrote to health.db (its D-Bus signal HealthChanged).

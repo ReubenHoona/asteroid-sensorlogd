@@ -159,29 +159,59 @@ int stageAt(const SleepSession &s, qint64 t)
     return -1;
 }
 
-// the timeline covers the session without gaps and adds up to its totals
+// the timeline covers the session without gaps and adds up to its totals: the stages (Awake, Light, Deep, REM), or
+// for a session without stages (R19 PH-W6) stock's classic levels (Awake, Restless, Asleep)
 void checkTimeline(const SleepSession &s)
 {
     QVERIFY(!s.stages.isEmpty());
     QCOMPARE(s.stages.first().startMs, s.startMs);
     QCOMPARE(s.stages.last().endMs, s.endMs);
-    int minutes[4] = {0, 0, 0, 0};
+    int minutes[6] = {0, 0, 0, 0, 0, 0};
+    int awakeSpells = 0, restlessSpells = 0;
     for (int i = 0; i < s.stages.size(); i++) {
         const SleepStageSpan &span = s.stages[i];
         QVERIFY(span.endMs > span.startMs);
-        QVERIFY(span.stage >= StageAwake && span.stage <= StageRem);
+        if (s.classic)
+            QVERIFY(span.stage == StageAwake || span.stage == StageRestless || span.stage == StageAsleep);
+        else
+            QVERIFY(span.stage >= StageAwake && span.stage <= StageRem);
         if (i > 0) {
             QCOMPARE(span.startMs, s.stages[i - 1].endMs);
             QVERIFY(span.stage != s.stages[i - 1].stage); // one span a run
         }
         minutes[span.stage] += (int)((span.endMs - span.startMs) / MIN);
+        awakeSpells += span.stage == StageAwake ? 1 : 0;
+        restlessSpells += span.stage == StageRestless ? 1 : 0;
     }
     QCOMPARE(minutes[StageAwake], s.awakeMin);
+    QCOMPARE(s.awakeCount, awakeSpells);
     QCOMPARE(minutes[StageLight], s.lightMin);
     QCOMPARE(minutes[StageDeep], s.deepMin);
     QCOMPARE(minutes[StageRem], s.remMin);
-    QCOMPARE(s.asleepMin, s.lightMin + s.deepMin + s.remMin);
+    QCOMPARE(minutes[StageRestless], s.restlessMin);
+    QCOMPARE(s.restlessCount, restlessSpells);
+    if (s.classic) {
+        QCOMPARE(s.lightMin + s.deepMin + s.remMin, 0);
+        QCOMPARE(s.asleepMin, minutes[StageRestless] + minutes[StageAsleep]);
+    } else {
+        QCOMPARE(minutes[StageRestless] + minutes[StageAsleep], 0);
+        QCOMPARE(s.asleepMin, s.lightMin + s.deepMin + s.remMin);
+    }
     QCOMPARE(s.asleepMin + s.awakeMin, (int)((s.endMs - s.startMs) / MIN));
+}
+
+// R19 PH-W6: a night of 2 hours 30 minutes asleep (02:00-04:30) after a late evening up, with two movements in it
+// (02:50 and 03:40), then up and about; every value invented
+void nightUnderThreeHours(Logs &l)
+{
+    l.wrist(ms(WED, 7, 0), 0);
+    l.heart(ms(WED, 20, 0), 360, 82); // up late, walking about now and then
+    for (int h = 20; h < 26; h++)
+        l.walk(ms(WED, 0, 0) + h * 3600000LL + 15 * MIN, 5, 40);
+    l.heart(ms(THU, 2, 0), 150, sine);
+    l.batchMotion(ms(THU, 2, 0), ms(THU, 4, 30), {ms(THU, 2, 50), ms(THU, 3, 40)});
+    l.walk(ms(THU, 4, 30), 30, 70);
+    l.heart(ms(THU, 4, 30), 300, 90); // the morning up (the last still record is not taken for later minutes)
 }
 
 class FakePoster : public NotificationPoster
@@ -317,6 +347,9 @@ private slots:
         QCOMPARE(n.scoreLabel, sleepScoreLabel(n.score));
         QCOMPARE(n.goalMet, m.asleepMin >= 480);
         QCOMPARE(n.naps.size(), 0);
+        // R19 PH-W6: a night of 3 hours and more asleep has stages
+        QVERIFY(!m.classic);
+        QCOMPARE(n.toMap()["main"].toMap()["levels"].toString(), QStringLiteral("stages"));
     }
 
     void aShortNight()
@@ -336,6 +369,7 @@ private slots:
         describe("short night", n);
         QVERIFY(qAbs(n.main.asleepMin - 210) <= 10);
         checkTimeline(n.main);
+        QVERIFY(!n.main.classic); // R19 PH-W6: over 3 hours asleep: stages
         QVERIFY(!n.goalMet);
         QVERIFY(n.score < 75); // the duration gives 50 x 210 / 480 at most
         QVERIFY(n.score >= 0);
@@ -712,6 +746,120 @@ private slots:
         QCOMPARE(n.main.endMs, to);
         QCOMPARE(n.main.asleepMin + n.main.awakeMin, minutes);
         checkTimeline(n.main);
+    }
+
+    // R19 PH-W6: a night with under 3 hours asleep has stock's classic levels instead of stages (ClassicSleepLevel
+    // AWAKE, RESTLESS, ASLEEP: D/aahx.java:97-150; Fitbit: sleep stages need about 3 hours of sleep): the minutes
+    // asleep with a movement are Restless, the others Asleep; no Light, Deep or REM
+    void aNightUnderThreeHoursHasClassicLevels()
+    {
+        Logs l;
+        nightUnderThreeHours(l);
+        l.write();
+        const SleepNight n = night();
+        QVERIFY(n.valid);
+        describe("night under 3 hours", n);
+        const SleepSession &m = n.main;
+        QVERIFY2(m.asleepMin >= 120 && m.asleepMin < 180, qPrintable(QString::number(m.asleepMin)));
+        QVERIFY(m.classic);
+        checkTimeline(m);
+        QCOMPARE(stageAt(m, ms(THU, 2, 50)), (int)StageRestless);
+        QCOMPARE(stageAt(m, ms(THU, 3, 40)), (int)StageRestless);
+        QCOMPARE(stageAt(m, ms(THU, 3, 15)), (int)StageAsleep);
+        QCOMPARE(m.restlessCount, 2);
+        QCOMPARE(m.restlessMin, 2);
+        // the night is scored as before, its band named
+        QVERIFY(n.score >= 0 && n.score < 75);
+        QCOMPARE(n.scoreLabel, sleepScoreLabel(n.score));
+        // as the app gets it: the kind of levels, the minutes and spells of each, the levels by stock's names
+        const QVariantMap map = n.toMap()["main"].toMap();
+        QCOMPARE(map["levels"].toString(), QStringLiteral("classic"));
+        QCOMPARE(map["restlessMin"].toInt(), m.restlessMin);
+        QCOMPARE(map["restlessCount"].toInt(), 2);
+        QCOMPARE(map["awakeCount"].toInt(), m.awakeCount);
+        QCOMPARE(map["levelAsleepMin"].toInt(), m.asleepMin - m.restlessMin);
+        QCOMPARE(map["asleepMin"].toInt(), m.asleepMin);
+        QStringList names;
+        for (const QVariant &v : map["stages"].toList())
+            names << v.toMap()["name"].toString();
+        QVERIFY(names.contains(QStringLiteral("Restless")) && names.contains(QStringLiteral("Asleep")));
+        for (const QString &name : names)
+            QVERIFY2(QStringList({"Awake", "Restless", "Asleep"}).contains(name), qPrintable(name));
+        QCOMPARE(sleepStageName(StageRestless), QStringLiteral("Restless"));
+        QCOMPARE(sleepStageName(StageAsleep), QStringLiteral("Asleep"));
+    }
+
+    // R19 PH-W6: a night without a consistent heart rate (Fitbit's other reason for no stages; here readings in under
+    // half of its minutes asleep: the stages go by the heart rate) has classic levels however long it is
+    void aNightWithFewReadingsHasClassicLevels()
+    {
+        Logs l;
+        l.wrist(ms(WED, 7, 0), 0);
+        for (int i = 0; i < 120; i++) // 23:00-05:00, a reading every third minute
+            l.readings.append({ms(WED, 23, 0) + i * 3 * MIN + 20000, 55, 4});
+        l.batchMotion(ms(WED, 23, 0), ms(THU, 5, 0), {ms(THU, 1, 10)});
+        l.walk(ms(THU, 5, 0), 20, 60);
+        l.heart(ms(THU, 5, 0), 20, 90);
+        l.write();
+        const SleepNight n = night();
+        QVERIFY(n.valid);
+        describe("few readings", n);
+        QVERIFY2(n.main.asleepMin >= 300, qPrintable(QString::number(n.main.asleepMin)));
+        QVERIFY(n.main.classic);
+        checkTimeline(n.main);
+        QCOMPARE(stageAt(n.main, ms(THU, 1, 10)), (int)StageRestless);
+    }
+
+    // R19 PH-W6: the classic night is stored with its levels (sleep_stage 0 Awake, 4 Restless, 5 Asleep) and read back
+    // as classic; a short night stored with stages by an older sensorlogd stays staged
+    void aClassicNightIsStoredAndReadBack()
+    {
+        Logs l;
+        nightUnderThreeHours(l);
+        l.write();
+        HealthMonitor *mon = makeMonitor(ms(THU, 8, 30));
+        mon->evaluate();
+        SleepNight stored;
+        QVERIFY(HealthDb::readNight(healthDbPath(), THU, &stored));
+        const SleepNight estimate = estimateNight(THU, HealthProfile::load(THU), 60);
+        QVERIFY(estimate.main.classic);
+        QVERIFY(stored.main.classic);
+        QVERIFY(stored.main.stages == estimate.main.stages);
+        QCOMPARE(stored.main.restlessMin, estimate.main.restlessMin);
+        QCOMPARE(stored.main.restlessCount, estimate.main.restlessCount);
+        QCOMPARE(stored.main.awakeCount, estimate.main.awakeCount);
+        QCOMPARE(stored.main.asleepMin, estimate.main.asleepMin);
+        checkTimeline(stored.main);
+        SleepDataLoader loader;
+        const QVariantMap main = loader.forDate(THU)["main"].toMap();
+        QCOMPARE(main["levels"].toString(), QStringLiteral("classic"));
+        QCOMPARE(main["restlessCount"].toInt(), stored.main.restlessCount);
+        for (const QVariant &v : main["stages"].toList())
+            QVERIFY(QStringList({"Awake", "Restless", "Asleep"}).contains(v.toMap()["name"].toString()));
+
+        // a night of 2 hours stored with stages (an older sensorlogd): read as it was stored
+        SleepNight old;
+        old.valid = true;
+        old.wakeDate = THU.addDays(1);
+        old.main.startMs = ms(THU, 23, 0);
+        old.main.endMs = ms(THU.addDays(1), 1, 0);
+        old.main.asleepMin = 120;
+        old.main.lightMin = 90;
+        old.main.deepMin = 30;
+        SleepStageSpan light, deep;
+        light.startMs = old.main.startMs;
+        light.endMs = old.main.startMs + 90 * MIN;
+        light.stage = StageLight;
+        deep.startMs = light.endMs;
+        deep.endMs = old.main.endMs;
+        deep.stage = StageDeep;
+        old.main.stages = {light, deep};
+        QVERIFY(mon->store()->storeNight(old, QString::fromLatin1(SLEEP_ALGO_V2)));
+        SleepNight back;
+        QVERIFY(HealthDb::readNight(healthDbPath(), old.wakeDate, &back));
+        QVERIFY(!back.main.classic);
+        QCOMPARE(back.main.restlessMin, 0);
+        checkTimeline(back.main);
     }
 
     // ---- storage ----

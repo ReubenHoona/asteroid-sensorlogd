@@ -69,16 +69,29 @@ namespace Health {
  * is Light (deep sleep and REM are still sleep); a sleep stage held for less than STAGE_MIN_RUN minutes takes the
  * one before it.
  *
+ * Classic levels (R19 PH-W6): a session without stages shows stock's classic levels instead (ClassicSleepLevel
+ * AWAKE, RESTLESS, ASLEEP, Fitbit's "classic" sleep: D/aahx.java:97-150; the type comes with the night's data, the
+ * Fitbit app itself has no rule, D/juf.java:1476-1482 and D/jud.java:555-562). Fitbit's public reasons for no stages:
+ * under about 3 hours of sleep, or no consistent heart rate. So (guess): a session with fewer than STAGES_MIN_ASLEEP
+ * minutes asleep, or with a heart rate reading in fewer than half of its minutes asleep (the stages go by the heart
+ * rate), is classic; a nap of under 3 hours too. Its timeline holds Awake (as before), Restless (an asleep minute
+ * with a movement: the hub's motion records) and Asleep (the other asleep minutes); no Light, Deep or REM. Its time
+ * asleep is Restless + Asleep, as many minutes as with stages, and its score is made as before from the stages behind
+ * it (they are not kept).
+ *
  * Score (guess, 0-100, the main sleep only: stock scores the main sleep, and naps show 'No score'): 50 for the time
  * asleep against the goal, 25 for the share of Deep and REM (full at 40 %), 25 for restoration: 60 % by the heart
  * rate asleep against resting (full at resting, none 20 bpm above), 40 % by the restless share (the awake and the
  * moving minutes of the session: full at none, none at 25 %). Bands as stock's (sleepScoreLabel).
  */
 
-// The stages, as health.db's sleep_stage.stage stores them; the names are stock's (StagesSleepLevel)
-enum SleepStage { StageAwake = 0, StageLight = 1, StageDeep = 2, StageRem = 3 };
-// "Awake", "Light", "Deep", "REM"
+// The stages, as health.db's sleep_stage.stage stores them; the names are stock's (StagesSleepLevel); R19 PH-W6: a
+// classic session's levels (ClassicSleepLevel) are StageAwake, StageRestless and StageAsleep
+enum SleepStage { StageAwake = 0, StageLight = 1, StageDeep = 2, StageRem = 3, StageRestless = 4, StageAsleep = 5 };
+// "Awake", "Light", "Deep", "REM", "Restless", "Asleep"
 QString sleepStageName(int stage);
+// the fewest minutes asleep of a session with stages (R19 PH-W6; Fitbit: about 3 hours)
+static const int STAGES_MIN_ASLEEP = 180;
 
 struct SleepStageSpan {
     qint64 startMs = 0;
@@ -101,6 +114,13 @@ struct SleepSession {
     double avgHr = 0;
     // the stage timeline from startMs to endMs, in time order, one span per run (empty for a night of version 1)
     QVector<SleepStageSpan> stages;
+    // R19 PH-W6, from the timeline (takeLevels()): classic levels instead of stages (remMin, lightMin and deepMin 0,
+    // asleepMin = the Restless and the Asleep minutes), the Restless minutes and spells, and the Awake spells
+    bool classic = false;
+    int restlessMin = 0;
+    int restlessCount = 0;
+    int awakeCount = 0;
+    void takeLevels();
 };
 
 struct SleepNight {

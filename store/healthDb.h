@@ -49,7 +49,8 @@ namespace Health {
  *   sleep_session one row a session: wake_date (the morning of the night, local ISO date), start_ms, end_ms,
  *                 main, asleep_min, awake_min, rem_min, light_min, deep_min, score, goal_min, avg_hr, spo2_avg,
  *                 spo2_min, spo2_max, temp_dev_c, resp_rate, hrv_rmssd, algo, imported_from, seq, deleted
- *   sleep_stage   (session_id, start_ms, end_ms, stage: 0 awake, 1 light, 2 deep, 3 rem)
+ *   sleep_stage   (session_id, start_ms, end_ms, stage: 0 awake, 1 light, 2 deep, 3 rem; R19 PH-W6, a session
+ *                 without stages: 0 awake, 4 restless, 5 asleep, stock's classic levels)
  *   daily         one row a local day: date (ISO), resting_hr, hrv_rmssd, resp_rate, temp_dev_c, steps, kcal,
  *                 distance_m, floors, azm, hours_met, cardio_load, readiness, closed_ms, seq
  *   skin_temp     (t_ms, c): the hub's skin temperature, a row a minute (its start; the mean in deg C), taken only

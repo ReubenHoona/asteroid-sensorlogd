@@ -788,7 +788,7 @@ bool HealthDb::storeNight(const SleepNight &night, const QString &algo, const QS
         const qint64 id = sqlite3_last_insert_rowid(m_db);
         Stmt st(m_db, "INSERT INTO sleep_stage (session_id, start_ms, end_ms, stage) VALUES (?, ?, ?, ?)");
         for (const SleepStageSpan &span : s.stages) {
-            if (span.endMs <= span.startMs || span.stage < StageAwake || span.stage > StageRem)
+            if (span.endMs <= span.startMs || span.stage < StageAwake || span.stage > StageAsleep)
                 return false;
             st.reset();
             st.bind(1, id).bind(2, span.startMs).bind(3, span.endMs).bind(4, span.stage);
@@ -1112,6 +1112,7 @@ bool HealthDb::readNight(const QString &path, const QDate &wakeDate, SleepNight 
                 s.stages.append(span);
             }
         }
+        s.takeLevels(); // R19 PH-W6: classic levels, from the timeline
         if (q.i(0) != 0 && !n.valid) {
             n.valid = true;
             n.main = s;

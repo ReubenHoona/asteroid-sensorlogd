@@ -54,7 +54,27 @@ QString sleepStageName(int stage)
     case StageAwake: return QStringLiteral("Awake");
     case StageDeep: return QStringLiteral("Deep");
     case StageRem: return QStringLiteral("REM");
+    case StageRestless: return QStringLiteral("Restless");
+    case StageAsleep: return QStringLiteral("Asleep");
     default: return QStringLiteral("Light");
+    }
+}
+
+void SleepSession::takeLevels()
+{
+    classic = false;
+    restlessMin = restlessCount = awakeCount = 0;
+    for (const SleepStageSpan &span : stages) {
+        const int minutes = (int)((span.endMs - span.startMs) / 60000);
+        if (span.stage == StageRestless) {
+            classic = true;
+            restlessMin += minutes;
+            restlessCount++;
+        } else if (span.stage == StageAsleep) {
+            classic = true;
+        } else if (span.stage == StageAwake) {
+            awakeCount++;
+        }
     }
 }
 
@@ -342,6 +362,7 @@ SleepNight estimateSleep(const MinuteSeries &series, const QDate &wakeDate, cons
         SleepSession s;
         int readings = 0; // asleep minutes with a heart rate reading
         int moved = 0;    // asleep minutes with a movement
+        int deepRem = 0;  // the Deep and REM minutes of the stages (a classic session's too: its score)
     };
     auto sessionOf = [&](const Run &r) {
         Made made;
@@ -421,7 +442,18 @@ SleepNight estimateSleep(const MinuteSeries &series, const QDate &wakeDate, cons
             }
             a = b;
         }
+        for (int k = 0; k < len; k++)
+            made.deepRem += st[k] == StageDeep || st[k] == StageRem ? 1 : 0;
+        // R19 PH-W6: under STAGES_MIN_ASLEEP minutes asleep, or a heart rate in under half of them: stock's classic
+        // levels instead of stages, Restless for an asleep minute with a movement, Asleep for the others
+        const int asleepCount = std::count(candidate.begin() + r.first, candidate.begin() + r.last + 1, 1);
+        if (asleepCount < STAGES_MIN_ASLEEP || 2 * made.readings < asleepCount) {
+            for (int k = r.first; k <= r.last; k++)
+                if (candidate[k])
+                    st[k - r.first] = motion[k] == MotionMoved ? StageRestless : StageAsleep;
+        }
         // the totals and the timeline
+        int levelMin = 0;
         for (int a = 0; a < len;) {
             int b = a;
             while (b < len && st[b] == st[a])
@@ -431,6 +463,8 @@ SleepNight estimateSleep(const MinuteSeries &series, const QDate &wakeDate, cons
             case StageAwake: s.awakeMin += minutes; break;
             case StageDeep: s.deepMin += minutes; break;
             case StageRem: s.remMin += minutes; break;
+            case StageRestless:
+            case StageAsleep: levelMin += minutes; break;
             default: s.lightMin += minutes; break;
             }
             SleepStageSpan span;
@@ -440,8 +474,9 @@ SleepNight estimateSleep(const MinuteSeries &series, const QDate &wakeDate, cons
             s.stages.append(span);
             a = b;
         }
-        s.asleepMin = s.lightMin + s.deepMin + s.remMin;
+        s.asleepMin = s.lightMin + s.deepMin + s.remMin + levelMin;
         s.avgHr = made.readings > 0 ? sum / made.readings : 0;
+        s.takeLevels();
         return made;
     };
 
@@ -463,11 +498,13 @@ SleepNight estimateSleep(const MinuteSeries &series, const QDate &wakeDate, cons
         }
     }
     int mainMoved = 0;
+    int mainDeepRem = 0;
     if (mainIndex >= 0) {
         night.valid = true;
         const Made made = sessionOf(runs[mainIndex]);
         night.main = made.s;
         mainMoved = made.moved;
+        mainDeepRem = made.deepRem;
     }
     for (int r = 0; r < runs.size(); r++) {
         if (r == mainIndex)
@@ -488,7 +525,7 @@ SleepNight estimateSleep(const MinuteSeries &series, const QDate &wakeDate, cons
 
     const SleepSession &m = night.main;
     const double duration = 50.0 * qMin(1.0, (double)m.asleepMin / qMax(1, goalMin));
-    const double share = m.asleepMin > 0 ? (double)(m.deepMin + m.remMin) / m.asleepMin : 0;
+    const double share = m.asleepMin > 0 ? (double)mainDeepRem / m.asleepMin : 0;
     const double composition = 25.0 * qBound(0.0, share / 0.40, 1.0);
     const double heart = qBound(0.0, 1.0 - qMax(0.0, m.avgHr - restingHr) / 20.0, 1.0);
     const int total = m.asleepMin + m.awakeMin;
@@ -563,7 +600,12 @@ QVariantMap SleepNight::toMap() const
                            {"awakeMin", s.awakeMin}, {"remMin", s.remMin}, {"lightMin", s.lightMin},
                            {"deepMin", s.deepMin}, {"awakePct", pct(s.awakeMin)}, {"remPct", pct(s.remMin)},
                            {"lightPct", pct(s.lightMin)}, {"deepPct", pct(s.deepMin)}, {"avgHr", s.avgHr},
-                           {"stages", stages}};
+                           {"stages", stages},
+                           // R19 PH-W6: stages or stock's classic levels (Awake, Restless, Asleep: minutes and spells)
+                           {"levels", s.classic ? QStringLiteral("classic") : QStringLiteral("stages")},
+                           {"restlessMin", s.restlessMin}, {"restlessCount", s.restlessCount},
+                           {"awakeCount", s.awakeCount},
+                           {"levelAsleepMin", s.classic ? s.asleepMin - s.restlessMin : 0}};
     };
     QVariantList napList;
     for (const SleepSession &s : naps)
