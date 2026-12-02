@@ -10,8 +10,14 @@
 // (StepsDataLoader::todayTotal) after midnight before the daemon has started the new day. The readings are synthetic; their time stamps are
 // CLOCK_BOOTTIME microseconds, as the hub's are. The plugin's state is set through peek.h where a test needs a
 // plugin that has run since yesterday.
+// R22-C (c-health R4-6): days without a reading, the wall clock set back, a move west over midnight; and the cases of
+// tst_stepcounter (retired with this) that had no copy here: nothing before the first reading, a fresh boot's count,
+// a zero reading, the start's retry with its backoff.
+#include <stdlib.h>
 #include <time.h>
 
+#include <QFile>
+#include <QRegularExpression>
 #include <QSignalSpy>
 #include <QTest>
 
@@ -276,6 +282,201 @@ private slots:
         // a counter that started again since (below that day's end): what today's file has, here nothing
         counter->pushSteps(12);
         QCOMPARE(loader.getTodayTotal(), 0);
+    }
+
+    // ---- R22-C (c-health R4-6): the clock and the calendar moving under the plugin ----
+
+    // R6 (tst_stepcounter's dateJumpOfSeveralDaysWritesNothing on the batched plugin): no step reading for days (the
+    // watch in a drawer, the counter on-change): the first reading after them starts today at the last count before
+    // them, so the steps it adds count to today; nothing is written for the days between or into the last day's file
+    void severalDaysWithoutAReadingStartTodayAtTheLastCount()
+    {
+        if (!usable(minutesAgo(10), QTime(0, 20)))
+            QSKIP("needs a local time after 00:20 and 10 minutes of CLOCK_BOOTTIME");
+        const QDate d3 = today.addDays(-3);
+        testenv::writeDay(prefix, d3, record(at(d3, 21, 0), 2000));
+        QScopedPointer<StepCounterPlugin> p(new StepCounterPlugin(nullptr, 600000, true));
+        p->m_offsetReady = true;
+        p->m_storedOffset = false;
+        p->m_day = d3;
+        p->m_stepsOffset = 1000;
+        p->m_lastRawSteps = 3000;
+        p->m_writtenSteps = 2000;
+        p->m_lastReadingMs = at(d3, 21, 0);
+        p->saveOffset();
+        QSignalSpy taken(p.data(), &StepCounterPlugin::stepsTaken);
+        backend()->pushSteps(3050, bootUsAt(minutesAgo(5)));
+        p->batchIdle();
+        QCOMPARE(testenv::dayValues(prefix, today), QStringList{"50"});
+        QCOMPARE(testenv::dayValues(prefix, d3), QStringList{"2000"});
+        QVERIFY(!QFile::exists(testenv::dayFile(prefix, today.addDays(-1))));
+        QVERIFY(!QFile::exists(testenv::dayFile(prefix, today.addDays(-2))));
+        QCOMPARE(testenv::setting("StepCounterPrivate/stepsOffset").toInt(), 3000);
+        QCOMPARE(testenv::setting("StepCounterPrivate/offsetDay").toString(), today.toString(Qt::ISODate));
+        // the 50 steps reach the Health monitor once, at the reading's time
+        QCOMPARE(taken.size(), 1);
+        QCOMPARE(taken.first().at(1).toInt(), 50);
+    }
+
+    // R4: the wall clock set back while the daemon runs (a time sync): readings now dated before the newest one
+    // counted are taken as replays and change nothing until the clock passes that time again; the counter is
+    // cumulative, so the day's total is right then and the file never goes down (the Health monitor gets the steps
+    // in between as one lump at that time)
+    void aClockSetBackDropsReadingsUntilItPassesTheLastOne()
+    {
+        if (!usable(minutesAgo(45), QTime(0, 50)))
+            QSKIP("needs a local time after 00:50 and 45 minutes of CLOCK_BOOTTIME");
+        const qint64 last = minutesAgo(10);
+        testenv::writeDay(prefix, today, record(last, 2000));
+        QScopedPointer<StepCounterPlugin> p(new StepCounterPlugin(nullptr, 600000, true));
+        p->m_offsetReady = true;
+        p->m_day = today;
+        p->m_stepsOffset = 1000;
+        p->m_lastRawSteps = 3000;
+        p->m_writtenSteps = 2000;
+        p->m_lastReadingMs = last;
+        p->saveOffset();
+        QSignalSpy taken(p.data(), &StepCounterPlugin::stepsTaken);
+        // the clock went back by half an hour: the next readings are dated 40 and 35 minutes ago
+        backend()->pushSteps(3100, bootUsAt(minutesAgo(40)));
+        backend()->pushSteps(3200, bootUsAt(minutesAgo(35)));
+        p->batchIdle();
+        QCOMPARE(testenv::dayValues(prefix, today), QStringList{"2000"});
+        QCOMPARE(taken.size(), 0);
+        QCOMPARE(p->m_lastReadingMs, last);
+        // past the last one counted: the day's whole count, the steps since as one lump
+        backend()->pushSteps(3300, bootUsAt(minutesAgo(5)));
+        p->batchIdle();
+        QCOMPARE(testenv::dayValues(prefix, today), (QStringList{"2000", "2300"}));
+        QCOMPARE(taken.size(), 1);
+        QCOMPARE(taken.first().at(1).toInt(), 300);
+    }
+
+    // R5: travel west over midnight: just after midnight the time zone moves two hours west, so the readings that
+    // follow are dated the evening before. They take the late-batch path: counted to that evening's day (the day's
+    // file goes on from its total), today keeps what it had, nothing is lost or counted twice
+    void travellingWestOverMidnightCountsTheEveningToItsDay()
+    {
+        if (!usable(minutesAgo(25), QTime(0, 0)))
+            QSKIP("needs 25 minutes of CLOCK_BOOTTIME");
+        const QByteArray tzBefore = qgetenv("TZ");
+        // zone A: its local time is 00:30 now; zone B: two hours west of it (22:30 the evening before)
+        const QDateTime utc = QDateTime::currentDateTimeUtc();
+        int offsetMin = (30 - (utc.time().hour() * 60 + utc.time().minute()) + 24 * 60) % (24 * 60);
+        if (offsetMin > 14 * 60)
+            offsetMin -= 24 * 60;
+        auto posix = [](const char *name, int east) {
+            const int a = qAbs(east);
+            return QByteArray(name) + (east >= 0 ? "-" : "+") + QByteArray::number(a / 60) + ":"
+                   + QByteArray::number(a % 60).rightJustified(2, '0');
+        };
+        qputenv("TZ", posix("AAA", offsetMin));
+        tzset();
+        const QDate dayA = QDate::currentDate();
+        const QTime nowA = QTime::currentTime();
+        const bool zoneOk = nowA >= QTime(0, 25) && nowA <= QTime(0, 35);
+        const QDate before = dayA.addDays(-1);
+        testenv::writeDay(prefix, before, record(QDateTime(before, QTime(21, 0)).toMSecsSinceEpoch(), 2000));
+        testenv::writeDay(prefix, dayA, record(minutesAgo(20), 40));
+        QScopedPointer<StepCounterPlugin> p(new StepCounterPlugin(nullptr, 600000, true));
+        p->m_offsetReady = true;
+        p->m_day = dayA;
+        p->m_stepsOffset = 3000;  // the day began at counter value 3000 (the evening before ended at 2000 steps)
+        p->m_lastRawSteps = 3040;
+        p->m_writtenSteps = 40;
+        p->m_lastReadingMs = minutesAgo(20);
+        p->saveOffset();
+        // the zone moves two hours west
+        qputenv("TZ", posix("BBB", offsetMin - 120));
+        tzset();
+        const bool westOk = QDate::currentDate() == before;
+        backend()->pushSteps(3100, bootUsAt(minutesAgo(5)));
+        p->batchIdle();
+        const QStringList evening = testenv::dayValues(prefix, before);
+        const QStringList day = testenv::dayValues(prefix, dayA);
+        const int offsetAfter = testenv::setting("StepCounterPrivate/stepsOffset").toInt();
+        if (tzBefore.isNull())
+            qunsetenv("TZ");
+        else
+            qputenv("TZ", tzBefore);
+        tzset();
+        QVERIFY2(zoneOk && westOk, "the test's zones");
+        // the 60 steps after the move are the evening's: its file goes on from its 2000
+        QCOMPARE(evening, (QStringList{"2000", "2060"}));
+        // the day keeps its 40, and its count goes on from them (counter 3100 is 40 into it)
+        QCOMPARE(day, QStringList{"40"});
+        QCOMPARE(offsetAfter, 3100 - 40);
+        // every step once: 2000 + 60 in the evening, 40 in the day (counter 1000 .. 3100)
+        QCOMPARE(evening.last().toInt() + day.last().toInt(), 3100 - 1000);
+    }
+
+    // ---- R22-C: tst_stepcounter's cases that had no copy on the batched plugin (that program is retired) ----
+
+    // nothing is written before the first real reading; a reading without a time stamp (sensorfw's initial value)
+    // is none
+    void noRecordBeforeTheFirstReading()
+    {
+        QScopedPointer<StepCounterPlugin> p(new StepCounterPlugin(nullptr, 600000, true));
+        QVERIFY(backend()->running());
+        QVERIFY(p->stepcounterSensor->isAlwaysOn());
+        p->triggerRecording();
+        QVERIFY(testenv::dayLines(prefix).isEmpty());
+        backend()->pushSteps(1234, 0);
+        QVERIFY(!p->m_offsetReady);
+        p->triggerRecording();
+        QVERIFY(testenv::dayLines(prefix).isEmpty());
+    }
+
+    // a fresh boot with no file today: the counter's steps so far are today's (the hub's counter starts at boot);
+    // a zero reading is not a counter that started again
+    void aFreshBootCountsFromZeroAndAZeroIsNotARestart()
+    {
+        if (!usable(minutesAgo(10), QTime(0, 15)))
+            QSKIP("needs a local time after 00:15 and 10 minutes of CLOCK_BOOTTIME");
+        QScopedPointer<StepCounterPlugin> p(new StepCounterPlugin(nullptr, 600000, true));
+        backend()->pushSteps(1000, bootUsAt(minutesAgo(9)));
+        QVERIFY(p->m_offsetReady);
+        QCOMPARE(p->m_stepsOffset, 0);
+        QCOMPARE(testenv::setting("StepCounterPrivate/stepsOffset").toInt(), 0);
+        p->triggerRecording();
+        backend()->pushSteps(0, bootUsAt(minutesAgo(8)));
+        QCOMPARE(p->m_stepsOffset, 0);
+        QCOMPARE(p->m_lastRawSteps, 1000);
+        p->triggerRecording();
+        backend()->pushSteps(1100, bootUsAt(minutesAgo(7)));
+        p->triggerRecording();
+        QCOMPARE(testenv::dayValues(prefix, today), (QStringList{"1000", "1100"}));
+    }
+
+    // the start's retry with its backoff (sensorfwd not up yet; this used to spin a core), a new sensor each time
+    void startFailureRetriesWithBackoff()
+    {
+        const QByteArray type = QStepCounterSensor::sensorType;
+        FakeSensorBackend::failStarts(type, 1000);
+        QTest::ignoreMessage(QtWarningMsg, QRegularExpression("^step counter did not start, retrying in 30 s"));
+        QScopedPointer<StepCounterPlugin> p(new StepCounterPlugin(nullptr, 600000, true));
+        QVERIFY(!p->stepcounterSensor->isActive());
+        QVERIFY(p->m_retryTimer->isActive());
+        QVERIFY(p->m_retryTimer->isSingleShot());
+        QCOMPARE(p->m_retryTimer->interval(), 30000);
+        const QList<int> expected = {60000, 120000, 240000, 480000, 960000, 1800000, 1800000};
+        for (int delay : expected) {
+            QTest::ignoreMessage(QtWarningMsg, QRegularExpression("^step counter did not start"));
+            QVERIFY(QMetaObject::invokeMethod(p.data(), "retryStart"));
+            QCOMPARE(p->m_retryTimer->interval(), delay);
+        }
+        QCOMPARE(FakeSensorBackend::created(type), 1 + expected.size());
+        FakeSensorBackend::failStarts(type, 0);
+        QVERIFY(QMetaObject::invokeMethod(p.data(), "retryStart"));
+        QVERIFY(p->stepcounterSensor->isActive());
+        QCOMPARE(p->m_retryDelay, 30000);
+        // a backend that could not be made at all is retried the same way
+        FakeSensorBackend::failCreates(type, 1);
+        QTest::ignoreMessage(QtWarningMsg, QRegularExpression("^step counter did not start"));
+        QVERIFY(QMetaObject::invokeMethod(p.data(), "retryStart"));
+        QVERIFY(p->m_retryTimer->isActive());
+        p->m_retryTimer->start(10);
+        QTRY_VERIFY(p->stepcounterSensor->isActive());
     }
 };
 

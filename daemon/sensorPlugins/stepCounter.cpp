@@ -167,18 +167,25 @@ void StepCounterPlugin::readingReceived()
             m_lastRawSteps = rawSteps;
         if (takenDay < m_day) {
             // Taken before the current day began, delivered after the day
-            // changed (a hub batch that came only after the day was changed):
-            // these steps belong to that day, and the current day starts
-            // after them. Counted to the current day they were written into
-            // the earlier day's file as a small count, read as its total.
+            // changed (a hub batch that came only after the day was changed),
+            // or dated the evening before after the time zone moved west over
+            // midnight: these steps belong to that day, and the current day
+            // starts after them. Counted to the current day they were written
+            // into the earlier day's file as a small count, read as its total.
+            // R22-C (c-health R5): the steps since the last reading are added
+            // there, and the current day keeps what it already counted (its
+            // count goes on from there): before, the day's count since its
+            // start was added (counted twice after a move west) and the
+            // current day started again from zero.
             m_lastReadingMs = taken;
             announceSteps(taken, rawSteps, previousRaw, first);
-            if (rawSteps > m_stepsOffset) {
+            const int added = rawSteps <= 0 ? 0 : rawSteps >= previousRaw ? rawSteps - previousRaw : rawSteps;
+            if (added > 0) {
                 const int dayTotal = qMax(0, fileGetPrevRecord(sensorPathPrefix,
                                                                QDateTime(takenDay, QTime(23, 59, 59)))[1].toInt());
-                fileAddRecord(sensorPathPrefix, QString::number(dayTotal + rawSteps - m_stepsOffset),
+                fileAddRecord(sensorPathPrefix, QString::number(dayTotal + added),
                               QDateTime::fromMSecsSinceEpoch(taken));
-                m_stepsOffset = rawSteps;
+                m_stepsOffset = rawSteps - qMax(0, qMax(m_writtenSteps, m_pendingSteps));
                 saveOffset();
             }
             return;
