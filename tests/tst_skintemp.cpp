@@ -289,21 +289,30 @@ private slots:
             QCOMPARE(c, 34.0);
     }
 
+    // R22-C: the first delivery's last reading (34.4 at m + 1 min) must still hold when that delivery settles: its
+    // hold (HOLD_MS, 5 minutes) ending first closes the minutes up to it with 34.4 and the flushed readings are then
+    // older than what was counted. With m 5 minutes back that happened whenever the test began in the last moments of
+    // a minute or a loaded machine slowed the waits (a failed run: 34.4 at index 2). m 4 minutes back gives the hold a
+    // minute of margin; the stop comes inside the minute after 35.0's, which is written only with 30 s of it covered.
     void theHubsLastBatchAfterTheStopCounts()
     {
         make();
         plugin->setWanted(true);
-        const qint64 m = minuteAgo(5);
+        const qint64 m = minuteAgo(4);
         samples(0x3d, {m, m + 60000}, {34.0, 34.4});
         settle();
+        QVERIFY2(QDateTime::currentMSecsSinceEpoch() < m + 60000 + SkinTempPlugin::HOLD_MS, "34.4's hold still on");
         plugin->setWanted(false);
         // the hub flushes what it held at the unsubscribe; it comes a moment later
         QTest::qWait(400);
         samples(0x3d, {m + 120000, m + 180000}, {34.8, 35.0});
         settleStop();
         const QList<double> v = values(m, m + 3600000);
-        QVERIFY(v.size() >= 5);
-        QCOMPARE(v.mid(0, 5), QList<double>({34.0, 34.4, 34.8, 35.0, 35.0}));
+        QVERIFY(v.size() >= 4);
+        QCOMPARE(v.mid(0, 4), QList<double>({34.0, 34.4, 34.8, 35.0}));
+        // 35.0 holds up to the stop: the minute it falls in, when written, has it
+        for (int i = 4; i < v.size(); i++)
+            QCOMPARE(v[i], 35.0);
     }
 
     // ---- when it is sampled ----
