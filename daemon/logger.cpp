@@ -342,6 +342,10 @@ bool Logger::EndWorkout(qlonglong id, qlonglong endMs, const QVariantMap &summar
     s.peakS = summary.value("peakS").toInt();
     s.azm = summary.value("azm").toInt();
     s.elevGainM = summary.value("elevGainM").toDouble();
+    // R24-B: the workout's own cardio load (the Exercise app's summary); none (-1) without it or from an older app
+    bool isNumber = false;
+    const double load = summary.value("cardioLoad").toDouble(&isNumber);
+    s.cardioLoad = isNumber ? load : -1;
     const bool ok = m_store->endWorkout(id, endMs, s);
     if (ok)
         setWorkoutActive(m_store->openWorkoutCount() > 0);

@@ -3,10 +3,15 @@
 // tombstones, the workout, night and day writers, the readers (never make the file, see the last commit while a
 // write is open, do not block one), a process killed inside a transaction, and the import of the old files:
 // every record in, the same answers out, twice is once, an interrupted import resumes; version 2: the snapshot
-// of a workout that is on (WO-02) and the upgrade of a database of version 1. All data is invented.
+// of a workout that is on (WO-02) and the upgrade of a database of version 1; version 4 (R24-B): a workout's own
+// cardio load, and the upgrade of a database of version 3 as the code before it made one (tests/data/health-v3.sql).
+// All data is invented.
 #include <signal.h>
 #include <sys/wait.h>
 #include <unistd.h>
+
+#include <cmath>
+#include <limits>
 
 #include <sqlite3.h>
 
@@ -59,6 +64,51 @@ QString sqlText(const QString &path, const char *sql)
     sqlite3_close(db);
     return v;
 }
+
+// every row of a query as text, one line a row ("|" between the columns, NULL as "~"), from the test's own connection
+QStringList sqlRows(const QString &path, const QString &sql)
+{
+    QStringList out;
+    sqlite3 *db = nullptr;
+    if (sqlite3_open_v2(QFile::encodeName(path).constData(), &db, SQLITE_OPEN_READONLY, nullptr) == SQLITE_OK) {
+        sqlite3_stmt *st = nullptr;
+        if (sqlite3_prepare_v2(db, sql.toUtf8().constData(), -1, &st, nullptr) == SQLITE_OK) {
+            while (sqlite3_step(st) == SQLITE_ROW) {
+                QStringList cols;
+                for (int c = 0; c < sqlite3_column_count(st); c++)
+                    cols << (sqlite3_column_type(st, c) == SQLITE_NULL
+                                     ? QStringLiteral("~")
+                                     : QString::fromUtf8(reinterpret_cast<const char *>(sqlite3_column_text(st, c))));
+                out << cols.join('|');
+            }
+        } else {
+            out << QStringLiteral("error: ") + QString::fromUtf8(sqlite3_errmsg(db));
+        }
+        sqlite3_finalize(st);
+    }
+    sqlite3_close(db);
+    return out;
+}
+
+// R24-B: a database made from an SQL text (tests/data/: a dump of what an older sensorlogd wrote)
+bool loadDump(const QString &path, const QString &name)
+{
+    QFile f(QStringLiteral(TST_DATA_DIR "/") + name);
+    if (!f.open(QIODevice::ReadOnly))
+        return false;
+    const QByteArray sql = f.readAll();
+    QDir().mkpath(QFileInfo(path).absolutePath());
+    sqlite3 *db = nullptr;
+    bool ok = sqlite3_open(QFile::encodeName(path).constData(), &db) == SQLITE_OK
+            && sqlite3_exec(db, sql.constData(), nullptr, nullptr, nullptr) == SQLITE_OK;
+    sqlite3_close(db);
+    return ok;
+}
+
+// the columns of a workout row before version 4
+const char *const OLD_WORKOUT_COLUMNS =
+    "id, start_ms, end_ms, active_s, type, distance_m, kcal, steps, avg_bpm, max_bpm, light_s, moderate_s, "
+    "vigorous_s, peak_s, azm, elev_gain_m, source, gps, imported_from, seq, deleted";
 
 SleepSession session(qint64 startMs, int asleep, int awake, int rem, int light, int deep, double avgHr)
 {
@@ -215,14 +265,17 @@ private slots:
     void aNewerSchemaIsLeftAsItIs()
     {
         { HealthDb db(path()); QVERIFY(db.beginWorkout(ms(MON, 8), "walk") > 0); }
+        // R24-B: the version after this one (was 4, now this code's own)
+        const int newer = HealthDb::SCHEMA_VERSION + 1;
         sqlite3 *raw = nullptr;
         QCOMPARE(sqlite3_open(QFile::encodeName(path()).constData(), &raw), SQLITE_OK);
-        QCOMPARE(sqlite3_exec(raw, "PRAGMA user_version=4", nullptr, nullptr, nullptr), SQLITE_OK);
+        QCOMPARE(sqlite3_exec(raw, QByteArray("PRAGMA user_version=" + QByteArray::number(newer)).constData(), nullptr,
+                              nullptr, nullptr), SQLITE_OK);
         sqlite3_close(raw);
-        QTest::ignoreMessage(QtWarningMsg, QRegularExpression("has schema 4"));
+        QTest::ignoreMessage(QtWarningMsg, QRegularExpression("has schema " + QString::number(newer)));
         HealthDb db(path());
         QVERIFY(db.isOpen());
-        QCOMPARE(sqlNumber(path(), "PRAGMA user_version"), qint64(4));
+        QCOMPARE(sqlNumber(path(), "PRAGMA user_version"), qint64(newer));
         QVERIFY(db.beginWorkout(ms(MON, 9), "run") > 0); // still written
     }
 
@@ -861,7 +914,7 @@ private slots:
         QVERIFY(!HealthDb::readOpenWorkout(path(), ms(MON, 12, 0), &w));
         HealthDb db(path());
         QVERIFY(db.isOpen());
-        QCOMPARE(sqlNumber(path(), "PRAGMA user_version"), qint64(3));
+        QCOMPARE(sqlNumber(path(), "PRAGMA user_version"), qint64(HealthDb::SCHEMA_VERSION));
         QCOMPARE(sqlNumber(path(), "SELECT COUNT(*) FROM sqlite_master WHERE name = 'workout_state'"), qint64(1));
         QCOMPARE(sqlNumber(path(), "SELECT COUNT(*) FROM sqlite_master WHERE name = 'skin_temp_night'"), qint64(1));
         QCOMPARE(sqlNumber(path(), "SELECT COUNT(*) FROM sqlite_master WHERE type = 'trigger'"), qint64(5 * 2 + 4 * 3));
@@ -870,6 +923,209 @@ private slots:
         QVERIFY(HealthDb::readOpenWorkout(path(), ms(MON, 12, 0), &w));
         QVERIFY(db.saveWorkoutState(w.id, ms(MON, 8, 1), "{}"));
         QVERIFY(w.id != id);
+    }
+
+    // ---- version 4 (R24-B): a workout's own cardio load ----
+
+    // stored at the workout's end (stock keeps one per exercise, D/tqb.java:65), read back by every reader and by a
+    // sync; 0 is a load (a workout without a heart rate), below 0 or not a number is none (NULL)
+    void aWorkoutKeepsItsCardioLoad()
+    {
+        HealthDb db(path());
+        QVERIFY(db.isOpen());
+        QCOMPARE(sqlNumber(path(), "PRAGMA user_version"), qint64(4));
+        QCOMPARE(sqlNumber(path(), "SELECT COUNT(*) FROM pragma_table_info('workout') WHERE name = 'cardio_load'"),
+                 qint64(1));
+        const qint64 run = db.beginWorkout(ms(MON, 7), "Run");
+        WorkoutRecord w;
+        QVERIFY(HealthDb::readWorkout(path(), run, &w));
+        QCOMPARE(w.cardioLoad, -1.0); // while it is on: none
+        QCOMPARE(w.toMap().value("cardioLoad").toDouble(), -1.0);
+        WorkoutRecord s;
+        s.activeS = 1800;
+        s.azm = 22;
+        s.cardioLoad = 37.5;
+        const qint64 before = db.seq();
+        QVERIFY(db.endWorkout(run, ms(MON, 7, 30), s));
+        QVERIFY(HealthDb::readWorkout(path(), run, &w));
+        QCOMPARE(w.cardioLoad, 37.5);
+        QCOMPARE(w.azm, 22);
+        QCOMPARE(w.toMap().value("cardioLoad").toDouble(), 37.5);
+        QCOMPARE(HealthDb::readWorkouts(path(), 0, ms(MON, 23)).first().cardioLoad, 37.5);
+        // a sync reads it with the row (SELECT *), at the end's seq
+        const ChangePage page = HealthDb::changes(path(), "workout", before);
+        QCOMPARE(page.rows.size(), 1);
+        QCOMPARE(page.rows[0].value("cardio_load").toDouble(), 37.5);
+        QCOMPARE(page.lastSeq, db.seq());
+        const struct {
+            const char *type;
+            double load;
+            double read;
+        } cases[] = {{"Walk", 0, 0},
+                     {"Yoga", -1, -1},
+                     {"Bike", std::nan(""), -1},
+                     {"Hike", -0.5, -1},
+                     {"Swim", std::numeric_limits<double>::infinity(), -1}};
+        int h = 9;
+        for (const auto &c : cases) {
+            const qint64 id = db.beginWorkout(ms(MON, h), c.type);
+            WorkoutRecord e;
+            e.cardioLoad = c.load;
+            QVERIFY(db.endWorkout(id, ms(MON, h, 20), e));
+            QVERIFY(HealthDb::readWorkout(path(), id, &w));
+            QVERIFY2(w.cardioLoad == c.read, c.type);
+            h++;
+        }
+        QCOMPARE(sqlNumber(path(), "SELECT COUNT(*) FROM workout WHERE cardio_load IS NULL"), qint64(4));
+        // a workout of the old log has none
+        WorkoutRecord old;
+        old.startMs = ms(MON, 5);
+        old.endMs = ms(MON, 5, 30);
+        old.type = "walk";
+        old.cardioLoad = 9; // (the import does not take one)
+        old.importedFrom = "exercise/x.log";
+        QVERIFY(db.importWorkout(old));
+        QCOMPARE(HealthDb::readWorkouts(path(), ms(MON, 5), ms(MON, 6)).first().cardioLoad, -1.0);
+        // the count for a check on the watch: the two with a load
+        QCOMPARE(HealthDb::readCounts(path()).value("workoutsCardioLoad").toLongLong(), 2LL);
+        // the snapshot reader's columns after it are still its own
+        const qint64 on = db.beginWorkout(ms(MON, 20), "Run");
+        QVERIFY(db.saveWorkoutState(on, ms(MON, 20, 5), "{\"w\":3}"));
+        QVERIFY(db.setPaused(on, ms(MON, 20, 5), true));
+        qint64 saved = 0;
+        QString state;
+        bool paused = false;
+        QVERIFY(HealthDb::readOpenWorkout(path(), ms(MON, 23), &w, &saved, &state, &paused));
+        QCOMPARE(w.id, on);
+        QCOMPARE(w.cardioLoad, -1.0);
+        QCOMPARE(saved, ms(MON, 20, 5));
+        QCOMPARE(state, QString("{\"w\":3}"));
+        QVERIFY(paused);
+    }
+
+    // A watch updated with data of the code before (version 3: tests/data/health-v3.sql, a dump of the database that
+    // sensorlogd r23-b made from invented data): read by the new readers before the daemon opens it, then the daemon's
+    // open adds the column (every row kept as it was, NULL in it, no change of seq), and the workout the old code left
+    // on ends with its load
+    void aDatabaseOfVersion3MadeByTheOldCodeIsUpgraded()
+    {
+        QVERIFY(loadDump(path(), "health-v3.sql"));
+        QCOMPARE(sqlNumber(path(), "PRAGMA user_version"), qint64(3));
+        QCOMPARE(sqlNumber(path(), "SELECT COUNT(*) FROM pragma_table_info('workout') WHERE name = 'cardio_load'"),
+                 qint64(0));
+        // every row the old code wrote (the workouts' old columns, every other table whole)
+        const QStringList tables = {"meta", "workout_track", "workout_lap", "workout_pause", "workout_state",
+                                    "sleep_session", "sleep_stage", "daily", "spo2", "hrv", "skin_temp", "eda_event",
+                                    "skin_temp_night"};
+        const QString oldWorkouts =
+                QStringLiteral("SELECT %1 FROM workout ORDER BY id").arg(QString::fromLatin1(OLD_WORKOUT_COLUMNS));
+        QMap<QString, QStringList> before;
+        for (const QString &t : tables)
+            before[t] = sqlRows(path(), "SELECT * FROM " + t + " ORDER BY 1, 2");
+        before["workout"] = sqlRows(path(), oldWorkouts);
+        QCOMPARE(before["workout"].size(), 5);
+        QVERIFY(before["workout_track"].size() > 0 && before["workout_lap"].size() > 0
+                && before["workout_pause"].size() > 0 && before["workout_state"].size() > 0
+                && before["sleep_stage"].size() > 0 && before["daily"].size() > 0
+                && before["skin_temp_night"].size() > 0);
+        const qint64 seq = sqlNumber(path(), "SELECT value FROM meta WHERE key = 'seq'");
+        QVERIFY(seq > 0);
+        const qint64 triggers = sqlNumber(path(), "SELECT COUNT(*) FROM sqlite_master WHERE type = 'trigger'");
+        QCOMPARE(triggers, qint64(5 * 2 + 4 * 3));
+
+        // the readers of the new code on it, before the daemon opened it (the QML plugin may read first): no load
+        const QList<WorkoutRecord> early = HealthDb::readWorkouts(path(), 0, std::numeric_limits<qint64>::max());
+        QCOMPARE(early.size(), 4); // the deleted one left out
+        for (const WorkoutRecord &w : early)
+            QCOMPARE(w.cardioLoad, -1.0);
+        WorkoutRecord open;
+        qint64 saved = 0;
+        QString state;
+        bool paused = false;
+        QVERIFY(HealthDb::readOpenWorkout(path(), std::numeric_limits<qint64>::max(), &open, &saved, &state, &paused));
+        QCOMPARE(open.type, QString("Hike"));
+        QVERIFY(saved > open.startMs);
+        QVERIFY(state.contains("Hike"));
+        QVERIFY(paused);
+        QVariantMap c = HealthDb::readCounts(path());
+        QCOMPARE(c.value("schema").toLongLong(), 3LL);
+        QCOMPARE(c.value("workouts").toLongLong(), 4LL);
+        QCOMPARE(c.value("workoutsCardioLoad").toLongLong(), 0LL);
+        QCOMPARE(sqlNumber(path(), "PRAGMA user_version"), qint64(3)); // a reader changes nothing
+
+        {
+            HealthDb db(path()); // the daemon's open
+            QVERIFY(db.isOpen());
+            QCOMPARE(sqlNumber(path(), "PRAGMA user_version"), qint64(HealthDb::SCHEMA_VERSION));
+            QCOMPARE(sqlNumber(path(), "SELECT COUNT(*) FROM pragma_table_info('workout') WHERE name = 'cardio_load'"),
+                     qint64(1));
+            QCOMPARE(sqlText(path(), "PRAGMA journal_mode"), QString("wal"));
+            // every row as it was, none with a load, nothing counted
+            for (const QString &t : tables)
+                QCOMPARE(sqlRows(path(), "SELECT * FROM " + t + " ORDER BY 1, 2"), before[t]);
+            QCOMPARE(sqlRows(path(), oldWorkouts), before["workout"]);
+            QCOMPARE(sqlNumber(path(), "SELECT COUNT(*) FROM workout WHERE cardio_load IS NOT NULL"), qint64(0));
+            QCOMPARE(db.seq(), seq);
+            QCOMPARE(sqlNumber(path(), "SELECT COUNT(*) FROM sqlite_master WHERE type = 'trigger'"), triggers);
+            for (const WorkoutRecord &w : HealthDb::readWorkouts(path(), 0, std::numeric_limits<qint64>::max()))
+                QCOMPARE(w.cardioLoad, -1.0);
+
+            // the workout the old code left on ends with its load; a sync reads it at its new seq
+            WorkoutRecord s;
+            s.activeS = 2400;
+            s.cardioLoad = 19;
+            QVERIFY(db.endWorkout(open.id, open.startMs + 40 * 60000, s));
+            WorkoutRecord w;
+            QVERIFY(HealthDb::readWorkout(path(), open.id, &w));
+            QCOMPARE(w.cardioLoad, 19.0);
+            QCOMPARE(w.endMs, open.startMs + 40 * 60000);
+            QVERIFY(db.seq() > seq);
+            const ChangePage page = HealthDb::changes(path(), "workout", seq);
+            QCOMPARE(page.rows.size(), 1);
+            QCOMPARE(page.rows[0].value("id").toLongLong(), open.id);
+            QCOMPARE(page.rows[0].value("cardio_load").toDouble(), 19.0);
+            QCOMPARE(sqlNumber(path(), "SELECT COUNT(*) FROM workout_state"), qint64(0));
+            // a new one
+            const qint64 id = db.beginWorkout(open.startMs + 24 * 3600000LL, "Run");
+            s.cardioLoad = 8;
+            QVERIFY(db.endWorkout(id, open.startMs + 25 * 3600000LL, s));
+            c = HealthDb::readCounts(path());
+            QCOMPARE(c.value("schema").toLongLong(), (qlonglong)HealthDb::SCHEMA_VERSION);
+            QCOMPARE(c.value("workouts").toLongLong(), 5LL);
+            QCOMPARE(c.value("workoutsOpen").toLongLong(), 0LL);
+            QCOMPARE(c.value("workoutsCardioLoad").toLongLong(), 2LL);
+        }
+        // opened again: nothing is added twice
+        const QString schema = sqlText(path(), "SELECT group_concat(sql, ';') FROM sqlite_master");
+        { HealthDb again(path()); QVERIFY(again.isOpen()); }
+        QCOMPARE(sqlText(path(), "SELECT group_concat(sql, ';') FROM sqlite_master"), schema);
+        QCOMPARE(sqlNumber(path(), "PRAGMA user_version"), qint64(HealthDb::SCHEMA_VERSION));
+    }
+
+    // a database that has the column but an older version (one whose version was set back) opens as well
+    void aVersionSetBackKeepsItsColumn()
+    {
+        qint64 id = 0;
+        {
+            HealthDb db(path());
+            id = db.beginWorkout(ms(MON, 7), "Run");
+            WorkoutRecord s;
+            s.cardioLoad = 12;
+            QVERIFY(db.endWorkout(id, ms(MON, 7, 30), s));
+        }
+        sqlite3 *raw = nullptr;
+        QCOMPARE(sqlite3_open(QFile::encodeName(path()).constData(), &raw), SQLITE_OK);
+        QCOMPARE(sqlite3_exec(raw, "PRAGMA user_version=3", nullptr, nullptr, nullptr), SQLITE_OK);
+        sqlite3_close(raw);
+        HealthDb db(path());
+        QVERIFY(db.isOpen());
+        QCOMPARE(sqlNumber(path(), "PRAGMA user_version"), qint64(HealthDb::SCHEMA_VERSION));
+        QCOMPARE(sqlNumber(path(), "SELECT COUNT(*) FROM pragma_table_info('workout') WHERE name = 'cardio_load'"),
+                 qint64(1));
+        WorkoutRecord w;
+        QVERIFY(HealthDb::readWorkout(path(), id, &w));
+        QCOMPARE(w.cardioLoad, 12.0);
+        QVERIFY(db.beginWorkout(ms(MON, 9), "Walk") > 0);
     }
 };
 

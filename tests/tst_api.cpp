@@ -232,6 +232,49 @@ private slots:
         QCOMPARE(logger->HealthSeq(), before);
         QCOMPARE(spy.count(), 0);
     }
+
+    // R24-B: the workout's own cardio load in the Exercise app's summary (a{sv} "cardioLoad", a number as JavaScript
+    // sends it), stored at the end and read back by the QML plugin; an older app sends none (-1), nor does -1 store one
+    void aWorkoutsCardioLoadOverTheBus()
+    {
+        WorkoutLoader loader;
+        const QDate SUN = SAT.addDays(1);
+        QDBusReply<qlonglong> a = iface->call("BeginWorkout", (qlonglong)ms(SUN, 8, 0), QString("Run"), QString("manual"), false);
+        QVERIFY(a.value() > 0);
+        QVariantMap summary{{"activeS", 1800}, {"kcal", 250.0}, {"azm", 30}, {"cardioLoad", 12.0}};
+        QVERIFY(QDBusReply<bool>(iface->call("EndWorkout", a.value(), (qlonglong)ms(SUN, 8, 30), summary)).value());
+        QCOMPARE(loader.workout(a.value()).value("cardioLoad").toDouble(), 12.0);
+        QCOMPARE(loader.workout(a.value()).value("azm").toInt(), 30);
+        QCOMPARE(loader.last().value("cardioLoad").toDouble(), 12.0);
+        // a whole number as an int too
+        QDBusReply<qlonglong> b = iface->call("BeginWorkout", (qlonglong)ms(SUN, 10, 0), QString("Walk"), QString("manual"), false);
+        summary["cardioLoad"] = 7;
+        QVERIFY(QDBusReply<bool>(iface->call("EndWorkout", b.value(), (qlonglong)ms(SUN, 10, 30), summary)).value());
+        QCOMPARE(loader.workout(b.value()).value("cardioLoad").toDouble(), 7.0);
+        // none: left out (an older Exercise app), -1 (no formula), not a number
+        int h = 12;
+        for (const QVariant &v : {QVariant(), QVariant(-1), QVariant(QString("x"))}) {
+            QDBusReply<qlonglong> id = iface->call("BeginWorkout", (qlonglong)ms(SUN, h, 0), QString("Yoga"), QString("manual"), false);
+            QVariantMap s{{"activeS", 600}};
+            if (v.isValid())
+                s["cardioLoad"] = v;
+            QVERIFY(QDBusReply<bool>(iface->call("EndWorkout", id.value(), (qlonglong)ms(SUN, h, 10), s)).value());
+            QCOMPARE(loader.workout(id.value()).value("cardioLoad").toDouble(), -1.0);
+            h++;
+        }
+        QCOMPARE(QDBusReply<QVariantMap>(iface->call("HealthCounts")).value().value("workoutsCardioLoad").toLongLong(), 2LL);
+        // the change rows a sync reads have the column
+        const ChangePage page = HealthDb::changes(healthDbPath(), "workout", 0, 1000);
+        bool found = false;
+        for (const QVariantMap &row : page.rows) {
+            QVERIFY(row.contains("cardio_load"));
+            if (row.value("id").toLongLong() == a.value()) {
+                QCOMPARE(row.value("cardio_load").toDouble(), 12.0);
+                found = true;
+            }
+        }
+        QVERIFY(found);
+    }
 };
 
 SENSORLOGD_TEST_MAIN(TestApi)

@@ -110,7 +110,8 @@ public slots:
                 const QString &kind);
     bool SetPaused(qlonglong id, bool paused, qlonglong atMs, bool automatic);
     // the end, with the summary (a{sv}): activeS, distanceM, kcal, steps, avgBpm, maxBpm, lightS, moderateS,
-    // vigorousS, peakS, azm, elevGainM; the workout is no longer going (unless another one is on)
+    // vigorousS, peakS, azm, elevGainM and (R24-B) cardioLoad, the workout's own cardio load (left out or below 0:
+    // none); the workout is no longer going (unless another one is on)
     bool EndWorkout(qlonglong id, qlonglong endMs, const QVariantMap &summary);
     // a tombstone: the row stays (marked deleted, for a sync), its track, laps and pauses go
     bool DeleteWorkout(qlonglong id);

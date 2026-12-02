@@ -645,7 +645,7 @@ private slots:
         store.reset(new HealthDb(healthDbPath()));
         QVERIFY(store->isOpen());
         QCOMPARE(store->seq(), seq);
-        QCOMPARE(HealthDb::readCounts(healthDbPath()).value("schema").toLongLong(), 3LL);
+        QCOMPARE(HealthDb::readCounts(healthDbPath()).value("schema").toLongLong(), (qlonglong)HealthDb::SCHEMA_VERSION);
         QCOMPARE(HealthDb::readWorkouts(healthDbPath(), 0, at(THU.addDays(1), 0)).size(), 1);
         QVERIFY(store->storeSkinTempNight(buildNights({34.0})[0]));
         QVERIFY(store->seq() > seq); // its triggers are there

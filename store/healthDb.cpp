@@ -10,6 +10,8 @@
 
 #include <sqlite3.h>
 
+#include <cmath>
+
 #include <QDateTime>
 #include <QDebug>
 #include <QDir>
@@ -97,6 +99,11 @@ const char *const SCHEMA_V3[] = {
     "baseline_c REAL, dev_c REAL, lo_c REAL, hi_c REAL, seq INTEGER NOT NULL DEFAULT 0)",
     "CREATE INDEX IF NOT EXISTS skin_temp_night_seq ON skin_temp_night (seq)",
 };
+
+// version 4 (R24-B): a workout's own cardio load (stock keeps it per exercise, D/tqb.java:65), added to the rows that
+// are there (NULL in them); only when the column is not there yet (setUp() looks first), so a database whose version
+// was set back is opened as well
+const char *const SCHEMA_V4_WORKOUT_CARDIO = "ALTER TABLE workout ADD COLUMN cardio_load REAL";
 
 // a snapshot is a few kB; anything far larger is not one
 const int MAX_STATE_CHARS = 1 << 20;
@@ -232,6 +239,8 @@ public:
     ReadConn &operator=(const ReadConn &) = delete;
     // a database with the schema
     sqlite3 *db() const { return m_version >= 1 ? m_db : nullptr; }
+    // its PRAGMA user_version (0: none)
+    int version() const { return m_version; }
 
 private:
     bool readVersion()
@@ -249,6 +258,14 @@ private:
 const char *const WORKOUT_COLUMNS =
     "id, start_ms, end_ms, active_s, type, distance_m, kcal, steps, avg_bpm, max_bpm, light_s, moderate_s, "
     "vigorous_s, peak_s, azm, elev_gain_m, source, gps, imported_from, seq, deleted";
+// how many columns workoutFrom() reads: WORKOUT_COLUMNS and the cardio load (workoutColumns())
+const int WORKOUT_COLUMN_COUNT = 22;
+
+// WORKOUT_COLUMNS and the cardio load: the column from version 4 on, NULL in a database the daemon has not given it yet
+QByteArray workoutColumns(const ReadConn &c)
+{
+    return QByteArray(WORKOUT_COLUMNS) + (c.version() >= 4 ? ", cardio_load" : ", NULL AS cardio_load");
+}
 
 WorkoutRecord workoutFrom(const Stmt &q)
 {
@@ -274,7 +291,14 @@ WorkoutRecord workoutFrom(const Stmt &q)
     w.importedFrom = q.s(18);
     w.seq = q.i64(19);
     w.deleted = q.i(20) != 0;
+    w.cardioLoad = q.isNull(21) ? -1 : q.d(21);
     return w;
+}
+
+// a cardio load as stored: a number from 0, else NULL (none)
+bool storableLoad(double v)
+{
+    return std::isfinite(v) && v >= 0;
 }
 
 const char *const DAILY_COLUMNS =
@@ -334,7 +358,8 @@ QVariantMap WorkoutRecord::toMap() const
                        {"distanceM", distanceM}, {"kcal", kcal}, {"steps", steps}, {"avgBpm", avgBpm},
                        {"maxBpm", maxBpm}, {"lightS", lightS}, {"moderateS", moderateS}, {"vigorousS", vigorousS},
                        {"peakS", peakS}, {"azm", azm}, {"elevGainM", elevGainM}, {"source", source}, {"gps", gps},
-                       {"imported", !importedFrom.isEmpty()}, {"ended", endMs > 0}, {"seq", seq}};
+                       {"imported", !importedFrom.isEmpty()}, {"ended", endMs > 0}, {"seq", seq},
+                       {"cardioLoad", cardioLoad >= 0 ? cardioLoad : -1.0}};
 }
 
 QVariantMap DailyRecord::toMap() const
@@ -402,6 +427,11 @@ bool HealthDb::setUp()
     if (version < 3) {
         for (const char *sql : SCHEMA_V3)
             ok = ok && exec(sql);
+    }
+    if (version < 4 && ok) {
+        Stmt has(m_db, "SELECT COUNT(*) FROM pragma_table_info('workout') WHERE name = 'cardio_load'");
+        const bool there = has.ok() && has.row() && has.i(0) > 0;
+        ok = has.ok() && (there || exec(SCHEMA_V4_WORKOUT_CARDIO));
     }
     // the triggers of every table that has seq (IF NOT EXISTS: those there already stay)
     for (const QString &sql : seqTriggers())
@@ -656,13 +686,17 @@ bool HealthDb::endWorkout(qint64 id, qint64 endMs, const WorkoutRecord &s)
         Stmt pause(m_db, "UPDATE workout_pause SET end_ms = MAX(start_ms, ?) WHERE workout_id = ? AND end_ms IS NULL");
         pause.bind(1, endMs).bind(2, id);
         Stmt q(m_db, "UPDATE workout SET end_ms = ?, active_s = ?, distance_m = ?, kcal = ?, steps = ?, avg_bpm = ?, "
-                     "max_bpm = ?, light_s = ?, moderate_s = ?, vigorous_s = ?, peak_s = ?, azm = ?, elev_gain_m = ? "
-                     "WHERE id = ? AND start_ms <= ?");
+                     "max_bpm = ?, light_s = ?, moderate_s = ?, vigorous_s = ?, peak_s = ?, azm = ?, elev_gain_m = ?, "
+                     "cardio_load = ? WHERE id = ? AND start_ms <= ?");
         q.bind(1, endMs).bind(2, qMax(0, s.activeS)).bind(3, qMax(0.0, s.distanceM)).bind(4, qMax(0.0, s.kcal))
                 .bind(5, qMax(0, s.steps)).bind(6, qMax(0, s.avgBpm)).bind(7, qMax(0, s.maxBpm))
                 .bind(8, qMax(0, s.lightS)).bind(9, qMax(0, s.moderateS)).bind(10, qMax(0, s.vigorousS))
-                .bind(11, qMax(0, s.peakS)).bind(12, qMax(0, s.azm)).bind(13, qMax(0.0, s.elevGainM)).bind(14, id)
-                .bind(15, endMs);
+                .bind(11, qMax(0, s.peakS)).bind(12, qMax(0, s.azm)).bind(13, qMax(0.0, s.elevGainM)).bind(15, id)
+                .bind(16, endMs);
+        if (storableLoad(s.cardioLoad))
+            q.bind(14, s.cardioLoad);
+        else
+            q.bindNull(14);
         ok = pause.ok() && pause.run() && q.ok() && q.run() && sqlite3_changes(m_db) == 1;
         // the snapshot of the workout that was on is not needed any more
         Stmt state(m_db, "DELETE FROM workout_state WHERE workout_id = ?");
@@ -956,6 +990,8 @@ QVariantMap HealthDb::readCounts(const QString &path)
         {"workoutsDeleted", "SELECT COUNT(*) FROM workout WHERE deleted = 1"},
         {"workoutsImported", "SELECT COUNT(*) FROM workout WHERE imported_from IS NOT NULL"},
         {"workoutsOpen", "SELECT COUNT(*) FROM workout WHERE end_ms IS NULL AND deleted = 0"},
+        // (before version 4 the column is not there: the query fails, 0)
+        {"workoutsCardioLoad", "SELECT COUNT(*) FROM workout WHERE cardio_load IS NOT NULL AND deleted = 0"},
         {"trackPoints", "SELECT COUNT(*) FROM workout_track"},
         {"laps", "SELECT COUNT(*) FROM workout_lap"},
         {"pauses", "SELECT COUNT(*) FROM workout_pause"},
@@ -991,7 +1027,7 @@ QList<WorkoutRecord> HealthDb::readWorkouts(const QString &path, qint64 fromMs, 
 {
     QList<WorkoutRecord> out;
     ReadConn c(path);
-    const QByteArray sql = QByteArray("SELECT ") + WORKOUT_COLUMNS
+    const QByteArray sql = "SELECT " + workoutColumns(c)
             + " FROM workout WHERE deleted = 0 AND start_ms >= ? AND start_ms < ? ORDER BY start_ms DESC LIMIT ?";
     Stmt q(c.db(), sql.constData());
     q.bind(1, fromMs).bind(2, toMs).bind(3, limit);
@@ -1004,7 +1040,7 @@ bool HealthDb::readWorkout(const QString &path, qint64 id, WorkoutRecord *workou
                            QVector<PauseRecord> *pauses)
 {
     ReadConn c(path);
-    const QByteArray sql = QByteArray("SELECT ") + WORKOUT_COLUMNS + " FROM workout WHERE id = ?";
+    const QByteArray sql = "SELECT " + workoutColumns(c) + " FROM workout WHERE id = ?";
     Stmt q(c.db(), sql.constData());
     q.bind(1, id);
     if (!q.ok() || !q.row())
@@ -1041,7 +1077,7 @@ bool HealthDb::readOpenWorkout(const QString &path, qint64 beforeMs, WorkoutReco
                                QString *state, bool *paused)
 {
     ReadConn c(path);
-    const QByteArray sql = QByteArray("SELECT ") + WORKOUT_COLUMNS
+    const QByteArray sql = "SELECT " + workoutColumns(c)
             + ", (SELECT saved_ms FROM workout_state WHERE workout_id = workout.id)"
               ", (SELECT state FROM workout_state WHERE workout_id = workout.id)"
               ", EXISTS (SELECT 1 FROM workout_pause WHERE workout_id = workout.id AND end_ms IS NULL)"
@@ -1052,12 +1088,13 @@ bool HealthDb::readOpenWorkout(const QString &path, qint64 beforeMs, WorkoutReco
         return false;
     if (workout)
         *workout = workoutFrom(q);
+    const int n = WORKOUT_COLUMN_COUNT;
     if (savedMs)
-        *savedMs = q.isNull(21) ? 0 : q.i64(21);
+        *savedMs = q.isNull(n) ? 0 : q.i64(n);
     if (state)
-        *state = q.s(22);
+        *state = q.s(n + 1);
     if (paused)
-        *paused = q.i(23) != 0;
+        *paused = q.i(n + 2) != 0;
     return true;
 }
 

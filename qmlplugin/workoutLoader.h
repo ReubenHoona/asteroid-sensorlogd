@@ -23,7 +23,7 @@
  *
  *   { id, startMs, endMs (0: on), activeS, type, distanceM, kcal, steps, avgBpm, maxBpm, lightS, moderateS,
  *     vigorousS, peakS, azm, elevGainM, source ("manual", "auto"), gps, imported (from the old exercise log),
- *     ended, seq }
+ *     ended, seq, cardioLoad (R24-B: the workout's own cardio load, as its summary showed it; -1: none) }
  *
  * workout(id) adds laps: [{ n, startMs, endMs, distanceM, avgBpm, kind }] and pauses: [{ startMs, endMs, auto }].
  * dataChanged: the daemon wrote to health.db (its D-Bus signal HealthChanged).

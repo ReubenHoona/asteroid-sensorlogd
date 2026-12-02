@@ -34,11 +34,15 @@ namespace Health {
  * Room databases with one owner (passive_stats.db: ExerciseSummary, ExerciseGps, ExerciseSplitAnnotation,
  * LocalSleepPeriods, ...); here the owner, and the only writer, is sensorlogd. Everybody else reads.
  *
- * Schema (PRAGMA user_version 3; README.md has the columns):
+ * Schema (PRAGMA user_version 4; README.md has the columns):
  *   meta          key/value: 'seq' (the change counter), 'import.<phase>' (the one-time import, healthImport.h)
  *   workout       one row a workout: start_ms (unique), end_ms (NULL while it is on), active_s, type, distance_m,
  *                 kcal, steps, avg_bpm, max_bpm, light_s, moderate_s, vigorous_s, peak_s, azm, elev_gain_m,
- *                 source (manual, auto), gps, imported_from (exercise/<day>.log of the old log), seq, deleted
+ *                 source (manual, auto), gps, imported_from (exercise/<day>.log of the old log), seq, deleted;
+ *                 version 4 (R24-B): cardio_load, the workout's own cardio load as the Exercise app's summary shows
+ *                 it (stock keeps it per exercise, the Fitbit app's D/tqb.java:65); NULL: none (a workout ended
+ *                 before version 4, an imported one, an app without the formula). The column is added to the
+ *                 rows there (ALTER TABLE: every row kept, NULL in it); seq does not change.
  *   workout_track (workout_id, t_ms, lat_e7, lon_e7, alt_dm, hacc_dm, speed_cms)
  *   workout_lap   (workout_id, n, start_ms, end_ms, distance_m, avg_bpm, kind: split-km, split-mile, manual,
  *                 interval (a saved workout's interval))
@@ -92,6 +96,7 @@ struct WorkoutRecord {
     QString importedFrom;
     qint64 seq = 0;
     bool deleted = false;
+    double cardioLoad = -1; // version 4 (R24-B); below 0: none
 
     QVariantMap toMap() const;
 };
@@ -147,7 +152,7 @@ struct ChangePage {
 class HealthDb
 {
 public:
-    static const int SCHEMA_VERSION = 3;
+    static const int SCHEMA_VERSION = 4;
 
     // The writer (sensorlogd): opens or makes the database and its schema
     explicit HealthDb(const QString &path);
@@ -176,7 +181,8 @@ public:
     bool addLap(qint64 id, const LapRecord &lap);
     // paused: a pause begins at atMs (if none is open); else the open one ends there
     bool setPaused(qint64 id, qint64 atMs, bool paused, bool automatic = false);
-    // the end and the summary numbers of a workout that is on (an open pause ends with it)
+    // the end and the summary numbers of a workout that is on (an open pause ends with it); summary.cardioLoad below 0
+    // (or not a number): none, NULL
     bool endWorkout(qint64 id, qint64 endMs, const WorkoutRecord &summary);
     bool deleteWorkout(qint64 id);
     // the snapshot of a workout that is on (the Exercise app's own text): replaced at every save, gone at the end or
@@ -210,13 +216,15 @@ public:
     static qint64 readSeq(const QString &path);
     static QVariant readMeta(const QString &path, const QString &key);
     // How many rows of each kind, no values (for checks on the watch): schema, seq, workouts, workoutsDeleted,
-    // workoutsImported, workoutsOpen, trackPoints, laps, pauses, nights, sleepSessions, sleepImported, naps, nightsV2
+    // workoutsImported, workoutsOpen, workoutsCardioLoad (with a cardio load; 0 before version 4), trackPoints, laps,
+    // pauses, nights, sleepSessions, sleepImported, naps, nightsV2
     // (the estimate of version 2), sleepStages (the stage spans of the sessions in force), days, daysClosed,
     // daysResting, skinTempMinutes, skinTempNights (the mornings done), skinTempValues (with a mean),
     // skinTempVariations, daysTempDev, and import.sleep, import.exercise, import.resting, import.daily (1: done). {}
     // without a database.
     static QVariantMap readCounts(const QString &path);
-    // the workouts that began in [fromMs, toMs), newest first (deleted ones left out)
+    // the workouts that began in [fromMs, toMs), newest first (deleted ones left out); the workout readers read a
+    // database of version 3 or older too (no cardio load: -1), as one the daemon has not opened yet after an update
     static QList<WorkoutRecord> readWorkouts(const QString &path, qint64 fromMs, qint64 toMs, int limit = -1);
     static bool readWorkout(const QString &path, qint64 id, WorkoutRecord *workout, QVector<LapRecord> *laps = nullptr,
                             QVector<PauseRecord> *pauses = nullptr);

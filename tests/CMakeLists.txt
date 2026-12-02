@@ -110,6 +110,9 @@ foreach(name common heartrate barometer dataloaders health monitor healthloaders
     set_tests_properties(${name} PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 120)
 endforeach()
 
+# R24-B: tst_store's databases of older versions as the code before made them (data/health-v3.sql)
+target_compile_definitions(tst_store PRIVATE TST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data")
+
 find_package(Qt6 QUIET OPTIONAL_COMPONENTS LinguistTools)
 if(TARGET Qt6::lrelease)
     set(qmdir ${CMAKE_CURRENT_BINARY_DIR}/i18n)
