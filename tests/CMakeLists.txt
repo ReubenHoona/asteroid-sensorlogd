@@ -84,8 +84,8 @@ if(SENSORLOGD_COVERAGE)
     target_link_options(sensorlogd-undertest PUBLIC --coverage)
 endif()
 
-# tst_stepcounter and tst_logger test the timer-driven plugins from before the sensor hub's batches (108b628) and
-# are not built until they are brought up to it; tst_heartrate tests the batched heart rate and its database,
+# tst_logger the Logger's set-up on the batched plugins (R22-C, c-health R2: sensorfwd's arrival, the settings, resetup,
+# triggerRecording, display on and off, the boot id); tst_heartrate tests the batched heart rate and its database,
 # tst_store the health database and its one-time import, tst_api the daemon's D-Bus methods for it, tst_activity
 # the hub's motion and cadence streams (WO-05), tst_workouthub the workout latency asked of the hub (WO-08),
 # tst_offbody the hub's off-body state, the monitor's worn() and what is left out off the wrist (WO-03), tst_sleep
@@ -95,9 +95,11 @@ endif()
 # localed, the nearest catalogue, and the daemon's own German and Russian catalogues (i18n/), made with Qt's lrelease
 # when Qt6LinguistTools is there (else those cases are skipped).
 # tst_stepdays the batched step counter's day files (R16 c-health): a batch over midnight, a late batch after the day
-# changed, a counter that starts again, restarts and new boots, and StepsDataLoader's live count of today after midnight.
+# changed, a counter that starts again, restarts and new boots, and StepsDataLoader's live count of today after midnight;
+# R22-C (c-health R4-6): days without a reading, a clock set back, a move west over midnight, and the cases of the
+# retired tst_stepcounter (the timer-driven plugin's test) that had no copy.
 foreach(name common heartrate barometer dataloaders health monitor healthloaders store api activity workouthub offbody
-        sleep skintemp language stepdays)
+        sleep skintemp language stepdays logger)
     add_executable(tst_${name} tst_${name}.cpp testenv.h peek.h)
     target_link_libraries(tst_${name} PRIVATE sensorlogd-undertest)
     if(SENSORLOGD_JUNIT_DIR)
@@ -107,16 +109,6 @@ foreach(name common heartrate barometer dataloaders health monitor healthloaders
     endif()
     set_tests_properties(${name} PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 120)
 endforeach()
-
-# R17: -DSENSORLOGD_OLD_TESTS=ON also builds tst_stepcounter and tst_logger (the pre-batch plugin tests above) as
-# programs with no ctest entry, to see how far they are from the batched plugins; off by default
-option(SENSORLOGD_OLD_TESTS "build tst_stepcounter and tst_logger (not run by ctest)" OFF)
-if(SENSORLOGD_OLD_TESTS)
-    foreach(name stepcounter logger)
-        add_executable(tst_${name} tst_${name}.cpp testenv.h peek.h)
-        target_link_libraries(tst_${name} PRIVATE sensorlogd-undertest)
-    endforeach()
-endif()
 
 find_package(Qt6 QUIET OPTIONAL_COMPONENTS LinguistTools)
 if(TARGET Qt6::lrelease)
