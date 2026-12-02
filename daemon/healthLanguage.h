@@ -48,6 +48,10 @@ namespace HealthText {
     // a time of day (aibv.x()): the ICU best pattern of "hm" with 12 hours (libcore's short time when the user
     // chose 12 hours), "Hm" with 24, in the language: "2:00 PM", "2:00 pm", "14.00", "午後2:00", "١٤:٠٠"
     QString clock(const QTime &time, bool twelveHour);
+    // R22-C (p-l10n WO-10): clock()'s way without ICU data: Qt's CLDR short time of the language when it has the
+    // hours asked for, else "h:mm AP" / "HH:mm" with the language's day period words and digits ("오후 2:05",
+    // "14:05", "١٤:٠٥"), never the C locale's English
+    QString clockWithoutIcu(const QTime &time, bool twelveHour);
 }
 
 /*

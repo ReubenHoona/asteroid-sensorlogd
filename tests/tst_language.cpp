@@ -263,6 +263,40 @@ private slots:
         QCOMPARE(m, morning);
     }
 
+    // R22-C (p-l10n WO-10): without ICU data clock() writes the time by Qt's CLDR data of the language, its order,
+    // day period words and digits, no longer the C locale's English ("2:05 PM" in every language)
+    void timesWithoutIcuInTheLanguage_data()
+    {
+        QTest::addColumn<QString>("locale");
+        QTest::addColumn<bool>("twelve");
+        QTest::addColumn<QString>("afternoon"); // 14:05
+        QTest::addColumn<QString>("morning");   // 09:05
+        QTest::newRow("ko_KR 12") << "ko_KR" << true << QStringLiteral("오후 2:05") << QStringLiteral("오전 9:05");
+        QTest::newRow("de_DE 24") << "de_DE" << false << "14:05" << "09:05";
+        QTest::newRow("de_DE 12") << "de_DE" << true << "2:05 PM" << "9:05 AM";
+        QTest::newRow("en_US 12") << "en_US" << true << "2:05 PM" << "9:05 AM";
+        QTest::newRow("en_US 24") << "en_US" << false << "14:05" << "09:05";
+        QTest::newRow("ar_EG 24") << "ar_EG" << false << QStringLiteral("١٤:٠٥") << QStringLiteral("٠٩:٠٥");
+        QTest::newRow("C 12") << "C" << true << "2:05 PM" << "9:05 AM";
+    }
+
+    void timesWithoutIcuInTheLanguage()
+    {
+        QFETCH(QString, locale);
+        QFETCH(bool, twelve);
+        QFETCH(QString, afternoon);
+        QFETCH(QString, morning);
+        const QLocale before;
+        QLocale::setDefault(QLocale(locale));
+        // Qt writes some spaces as U+202F or U+00A0 (CLDR): compared as plain spaces
+        auto plain = [](QString s) { return s.replace(QChar(0x202f), QLatin1Char(' ')).replace(QChar(0xa0), QLatin1Char(' ')); };
+        const QString a = plain(HealthText::clockWithoutIcu(QTime(14, 5), twelve));
+        const QString m = plain(HealthText::clockWithoutIcu(QTime(9, 5), twelve));
+        QLocale::setDefault(before);
+        QCOMPARE(a, afternoon);
+        QCOMPARE(m, morning);
+    }
+
     // the count of a plural text in the language's digits (stock's %d), the translated text and the English
     void countsInTheLanguage()
     {

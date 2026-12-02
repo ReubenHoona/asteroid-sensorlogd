@@ -118,10 +118,30 @@ QString HealthText::clock(const QTime &time, bool twelveHour)
             text = QString(reinterpret_cast<const QChar *>(out), n);
         udat_close(format);
     }
-    // no ICU data: the English of before
+    // no ICU data: Qt's own CLDR data of the language (R22-C, p-l10n WO-10; before, the C locale's English)
     if (text.isEmpty())
-        text = QLocale::c().toString(time, twelveHour ? QStringLiteral("h:mm AP") : QStringLiteral("HH:mm"));
+        text = clockWithoutIcu(time, twelveHour);
     return text;
+}
+
+QString HealthText::clockWithoutIcu(const QTime &time, bool twelveHour)
+{
+    const QLocale locale = valueLocale();
+    const QString shortFormat = locale.timeFormat(QLocale::ShortFormat);
+    // does the locale's short time have a day period (AM/PM) outside quoted text, i.e. 12 hours?
+    bool period = false;
+    bool quoted = false;
+    for (const QChar c : shortFormat) {
+        if (c == QLatin1Char('\''))
+            quoted = !quoted;
+        else if (!quoted && (c == QLatin1Char('a') || c == QLatin1Char('A')))
+            period = true;
+    }
+    // the locale's own when it has the hours asked for ("AP h:mm" in Korean, "HH:mm" in German), else the hours asked
+    // for with the locale's day period words and digits
+    const QString format = period == twelveHour ? shortFormat
+                                                : twelveHour ? QStringLiteral("h:mm AP") : QStringLiteral("HH:mm");
+    return locale.toString(time, format);
 }
 
 HealthLanguage::HealthLanguage(const QString &name, const QString &directory, QObject *parent)
